@@ -13,7 +13,7 @@ Control **AJAZZ keyboards** without the Windows app: lighting effects, per-key R
 |---|---|---|---|
 | AK820 Max Plus (tri-mode RGB) | yes | yes | no (the keyboard doesn't expose settings over Bluetooth) |
 
-Have another AJAZZ board? Open an issue with the output of `openajazz devices` and the name of the vendor driver package; most of them share this protocol.
+Have another AJAZZ board? Plug it in, run `openajazz devices` on Linux (it lists unsupported keyboards too), and open an issue with that board's lines and the name of the vendor driver package.
 
 ## Get it
 

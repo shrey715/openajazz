@@ -40,6 +40,9 @@ CMD_CUSTOM_BASE = 0xF6  # 0xF6..0xFB: custom-mode per-key colours (persistent)
 
 LED_SLOTS = 6 * CHUNK // 3  # 108 RGB triplets
 
+HIDRAW_ROOT = "/sys/class/hidraw"
+BUS_NAMES = {0x03: "USB", 0x05: "Bluetooth"}
+
 
 class DeviceError(RuntimeError):
     pass
@@ -68,7 +71,7 @@ def _is_control_descriptor(desc: bytes) -> bool:
 
 def find_interfaces() -> list[HidInterface]:
     found = []
-    for node in sorted(glob.glob("/sys/class/hidraw/hidraw*")):
+    for node in sorted(glob.glob(os.path.join(HIDRAW_ROOT, "hidraw*"))):
         try:
             uevent = open(os.path.join(node, "device/uevent")).read()
             hid_id = next(l for l in uevent.splitlines() if l.startswith("HID_ID="))
@@ -84,6 +87,86 @@ def find_interfaces() -> list[HidInterface]:
         found.append(HidInterface("/dev/" + os.path.basename(node), pid, iface,
                                   _is_control_descriptor(desc), bus))
     return found
+
+
+@dataclass
+class OtherInterface:
+    """One interface of a keyboard openajazz can't drive (for bug reports only)."""
+    path: str
+    vendor_id: int
+    product_id: int
+    name: str
+    interface: str
+    bus: int
+    usages: list[tuple[int, int]]  # (usage page, usage) per top-level collection
+
+    @property
+    def connection(self) -> str:
+        return BUS_NAMES[self.bus]
+
+
+def top_level_usages(desc: bytes) -> list[tuple[int, int]]:
+    """(usage page, usage) of every top-level collection in a report descriptor."""
+    found, stack = [], []
+    page, usage, depth, i = 0, None, 0, 0
+    while i < len(desc):
+        prefix = desc[i]
+        if prefix == 0xFE:  # long item: size byte, tag byte, data
+            i += 3 + (desc[i + 1] if i + 1 < len(desc) else 0)
+            continue
+        size = (0, 1, 2, 4)[prefix & 3]
+        value = int.from_bytes(desc[i + 1:i + 1 + size], "little")
+        i += 1 + size
+        tag = prefix & 0xFC
+        if tag == 0x04:  # Usage Page
+            page = value
+        elif tag == 0xA4:  # Push
+            stack.append(page)
+        elif tag == 0xB4 and stack:  # Pop
+            page = stack.pop()
+        elif tag == 0x08 and usage is None:  # Usage; 4-byte ones carry their page
+            usage = (value >> 16, value & 0xFFFF) if size == 4 else (None, value)
+        elif tag == 0xA0:  # Collection
+            if depth == 0 and usage is not None:
+                found.append((page if usage[0] is None else usage[0], usage[1]))
+            depth += 1
+        elif tag == 0xC0:  # End Collection
+            depth = max(depth - 1, 0)
+        if prefix & 0x0C == 0:  # main items clear the local usage
+            usage = None
+    return found
+
+
+def find_other_keyboards() -> list[OtherInterface]:
+    """Every interface of the attached keyboards that find_interfaces() finds nothing on.
+
+    USB ids can't tell which of them are AJAZZ boards (some use a chip vendor's
+    id), so this returns all keyboards. Nothing here is ever opened or written to.
+    """
+    supported = {i.path for i in find_interfaces()}
+    devices: dict[object, list[OtherInterface]] = {}
+    for node in sorted(glob.glob(os.path.join(HIDRAW_ROOT, "hidraw*"))):
+        path = "/dev/" + os.path.basename(node)
+        try:
+            with open(os.path.join(node, "device/uevent"), errors="replace") as f:
+                info = dict(l.rstrip("\n").split("=", 1) for l in f if "=" in l)
+            bus, vid, pid = (int(x, 16) for x in info["HID_ID"].split(":"))
+            with open(os.path.join(node, "device/report_descriptor"), "rb") as f:
+                usages = top_level_usages(f.read())
+        except (OSError, KeyError, ValueError):
+            continue
+        if bus not in BUS_NAMES:
+            continue
+        parent = os.path.realpath(os.path.join(node, "device/.."))
+        iface = os.path.basename(parent)
+        # USB interfaces ("1-1:1.0") of one device share the part before the colon.
+        device = parent.rsplit(":", 1)[0] if bus == 0x03 else (bus, vid, pid)
+        devices.setdefault(device, []).append(OtherInterface(
+            path, vid, pid, info.get("HID_NAME", ""), iface, bus, usages))
+    # Keep whole devices: the settings interface usually isn't the typing one.
+    return [i for group in devices.values()
+            if any((0x01, 0x06) in i.usages for i in group)
+            and not any(i.path in supported for i in group) for i in group]
 
 
 def find_control_interface() -> HidInterface:

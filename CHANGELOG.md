@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `openajazz devices` also lists keyboards it doesn't support, with their USB IDs and HID usages, so you can paste them into an issue. With `--json`, these entries have `"supported": false`.
+
 ## 0.5.0
 
 - New desktop app (GTK 4 + libadwaita) for people who'd rather not keep a browser tab or a terminal open. It has everything the web app has: the live keyboard, the effect gallery, per-key painting with presets, remaps, macros, music sync and settings.

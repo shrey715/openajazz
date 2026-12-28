@@ -18,7 +18,7 @@ from rich.table import Table
 from rich.text import Text
 
 from . import __version__, control, keys, state
-from .protocol import DeviceError, Keyboard, find_interfaces
+from .protocol import DeviceError, Keyboard, find_interfaces, find_other_keyboards
 
 console = Console()
 err_console = Console(stderr=True)  # packet logs stay out of --json output
@@ -113,21 +113,44 @@ class Session:
 # -- info commands ----------------------------------------------------------
 
 def cmd_devices(args):
-    found = find_interfaces()
+    found, others = find_interfaces(), find_other_keyboards()
     if args.json:
         emit_json([{"path": i.path, "connection": i.connection, "interface": i.interface,
-                    "control": i.is_control} for i in found])
+                    "control": i.is_control, "supported": True} for i in found] +
+                  [{"path": i.path, "connection": i.connection, "interface": i.interface,
+                    "control": False, "supported": False, "name": i.name,
+                    "vendor_id": f"{i.vendor_id:04x}", "product_id": f"{i.product_id:04x}",
+                    "usages": [f"{page:04x}:{usage:04x}" for page, usage in i.usages]}
+                   for i in others])
         return
-    table = Table(title="Detected AK820 interfaces", box=box.SIMPLE_HEAVY)
-    for col in ("hidraw", "connection", "usb interface", "role"):
-        table.add_column(col)
-    for i in found:
-        table.add_row(i.path, i.connection, i.interface,
-                      "[bold green]control[/]" if i.is_control else "[dim]input[/]")
-    if not found:
-        console.print("[red]No AK820 Max Plus found.[/] Is the cable or dongle plugged in?")
-    else:
+    if found:
+        table = Table(title="Detected AK820 interfaces", box=box.SIMPLE_HEAVY)
+        for col in ("hidraw", "connection", "usb interface", "role"):
+            table.add_column(col)
+        for i in found:
+            table.add_row(i.path, i.connection, i.interface,
+                          "[bold green]control[/]" if i.is_control else "[dim]input[/]")
         console.print(table)
+    elif others:
+        console.print("[red]No supported keyboard found.[/]")
+    else:
+        console.print("[red]No AK820 Max Plus found.[/] Is the cable or dongle plugged in?")
+    if not others:
+        return
+    # Plain lines, not a table: people paste this into issues, so nothing may be cut off.
+    console.print("\n[bold]Other keyboards (not supported)[/]")
+    last = None
+    for i in others:
+        device = (i.vendor_id, i.product_id, i.interface.rsplit(":", 1)[0])
+        if device != last:
+            console.print(Text(f"{i.vendor_id:04x}:{i.product_id:04x}  {i.name}  ({i.connection})"),
+                          soft_wrap=True, highlight=False)
+            last = device
+        usages = " ".join(f"{page:04x}:{usage:04x}" for page, usage in i.usages) or "none"
+        console.print(Text(f"    {i.interface}  usages {usages}"), soft_wrap=True, highlight=False)
+    console.print("\nIs one of these an AJAZZ board? Open an issue with its lines from above and the "
+                  "name of its Windows driver package:\n"
+                  "https://github.com/shrey715/openajazz/issues", soft_wrap=True, highlight=False)
 
 
 def show_status(kb: Keyboard, as_json=False):
@@ -480,7 +503,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     add("tui", cmd_tui, "full-screen interface (default)")
     add("gui", cmd_gui, "desktop app (GTK 4; the Flatpak is the easy way to get it)")
-    add("devices", cmd_devices, "list detected interfaces", ["detect"])
+    add("devices", cmd_devices, "list detected keyboards, including unsupported ones", ["detect"])
     add("status", cmd_status, "battery and power state", ["info"])
     add("modes", cmd_modes, "list lighting effects and colours", ["effects"])
     add("keys", cmd_keys, "list key and media names")
