@@ -1,6 +1,7 @@
 import { DATA } from "./data.js";
 import {
-  Keyboard, codeName, control, hidSupported, loadState, parseMacroEvents, saveState, targetCode,
+  Ak820Pro, BOARDS, Keyboard, codeName, control, fitMode, hidSupported, loadState, parseMacroEvents,
+  reconnectKeyboard, requestKeyboard, saveState, targetCode,
 } from "./protocol.js";
 import { Analyzer, BANDS, MusicRenderer, REACTIVE, pattern, previewFrame } from "./effects.js";
 
@@ -8,6 +9,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const st = loadState();
 let kb = null;
+let board = BOARDS.maxPlus;
 let queue = Promise.resolve();
 
 const LEGEND = Object.fromEntries(DATA.keys.map((k) => [k.code, k.label]));
@@ -293,9 +295,25 @@ function stageContent(t) {
 const dimmed = () => Object.fromEntries(DATA.keys.map((k) => [k.led, [26, 28, 36]]));
 
 // -- connection ----------------------------------------------------------------
+const KEY_TABS = ["remap", "macro"];  // not on lighting-only keyboards
+
+// Show the effects, tabs and settings this keyboard model has.
+function useBoard(next) {
+  board = next;
+  light.mode = fitMode(board, st.light.mode);
+  fillGallery();
+  syncLight();
+  $$(".nav button, .bottom-nav button").forEach((b) =>
+    b.classList.toggle("hidden", board.lightingOnly && KEY_TABS.includes(b.dataset.tab)));
+  $$(".keys-only").forEach((el) => el.classList.toggle("hidden", board.lightingOnly));
+  $("#lighting-only").classList.toggle("hidden", !board.lightingOnly);
+  if (board.lightingOnly && KEY_TABS.includes(activeTab)) showTab("light");
+}
+
 async function attach(next) {
   if (kb && kb !== next) await kb.close();
   kb = next;
+  if (kb.board !== board) useBoard(kb.board);
   $("#status").className = "status " + (kb.simulated ? "sim" : "on");
   $("#device-name").textContent = kb.simulated ? "Demo mode" : kb.name;
   $("#connect span").textContent = kb.simulated ? "Connect" : "Change";
@@ -317,7 +335,7 @@ function detach(msg) {
 async function connect() {
   if (!hidSupported()) { toast("This browser can't reach USB devices. Use Chrome, Edge or Opera on a computer.", "error"); return; }
   try {
-    const k = await Keyboard.request({ log });
+    const k = await requestKeyboard({ log });
     if (k) attach(k);
   } catch (e) {
     toast(e.name === "NotAllowedError" || e.name === "SecurityError" || e.name === "InvalidStateError"
@@ -327,7 +345,9 @@ async function connect() {
 }
 $("#connect").addEventListener("click", connect);
 $("#welcome-connect").addEventListener("click", connect);
-$("#demo").addEventListener("click", () => attach(new Keyboard(null, { simulated: true, log })));
+// ?demo=pro shows the demo as an AK820 Pro family keyboard
+const DemoKeyboard = new URLSearchParams(location.search).get("demo") === "pro" ? Ak820Pro : Keyboard;
+$("#demo").addEventListener("click", () => attach(new DemoKeyboard(null, { simulated: true, log })));
 
 async function pollStatus() {
   if (!kb || music.running) return;
@@ -345,7 +365,7 @@ async function pollStatus() {
       bat.title = s.powerName;
     } else {
       bat.classList.add("hidden");
-      setSync("Keyboard asleep or off");
+      if (!s.online) setSync("Keyboard asleep or off");
     }
   } catch {
     if (!kb.simulated) detach("Lost the keyboard.");
@@ -355,7 +375,7 @@ setInterval(pollStatus, 5000);
 
 if (hidSupported()) {
   navigator.hid.addEventListener("disconnect", (e) => { if (kb?.device === e.device) detach("Keyboard disconnected."); });
-  Keyboard.reconnect({ log }).then((k) => (k ? attach(k) : detach())).catch(() => detach());
+  reconnectKeyboard({ log }).then((k) => (k ? attach(k) : detach())).catch(() => detach());
   if (/Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent))
     $("#welcome-note").textContent = "Linux: add the udev rule once so the browser may open the keyboard (see About in Settings).";
 } else {
@@ -399,10 +419,15 @@ $$(".nav button, .bottom-nav button").forEach((b) => b.addEventListener("click",
 
 // -- lighting --------------------------------------------------------------------
 const light = { ...st.light };
-if (![...DATA.modes].some((m) => m.mode === light.mode) || light.mode === 22 || light.mode === 23) light.mode = 7;
+light.mode = fitMode(board, light.mode);
 const minis = [];
 
-DATA.modes.filter((m) => m.mode !== 22 && m.mode !== 23).forEach((m) => {
+const fillGallery = () => {
+  $("#gallery").replaceChildren();
+  minis.length = 0;
+  board.modes.filter((m) => m.mode !== 22 && m.mode !== 23).forEach(addEffect);
+};
+function addEffect(m) {
   const b = document.createElement("button");
   b.className = "effect";
   b.dataset.mode = m.mode;
@@ -420,7 +445,8 @@ DATA.modes.filter((m) => m.mode !== 22 && m.mode !== 23).forEach((m) => {
   $("#gallery").append(b);
   b.querySelector("canvas").style.aspectRatio = ASPECT;
   minis.push([m.mode, b.querySelector("canvas")]);
-});
+}
+fillGallery();
 
 DATA.palette.forEach((p, i) => {
   const b = document.createElement("button");
@@ -433,7 +459,7 @@ DATA.palette.forEach((p, i) => {
 });
 
 function syncLight() {
-  const m = DATA.modes.find((x) => x.mode === light.mode);
+  const m = board.modes.find((x) => x.mode === light.mode);
   const A = DATA.attr;
   $$(".effect").forEach((b) => b.classList.toggle("active", Number(b.dataset.mode) === light.mode));
   $("#effect-name").textContent = m.name;
@@ -453,7 +479,8 @@ function syncLight() {
 
 const applyLightSoon = debounce(() => {
   const l = { ...light };
-  const name = DATA.modes.find((x) => x.mode === l.mode).name;
+  const name = board.modes.find((x) => x.mode === l.mode)?.name;
+  if (!name) return;  // the keyboard was swapped for another model meanwhile
   run(name, () => (l.mode === DATA.customMode
     ? control.uploadCustom(kb, st, st.colors, l.brightness)
     : control.applyLight(kb, st, l)), { quiet: true, after: showLights });
@@ -871,7 +898,10 @@ document.addEventListener("keydown", (e) => {
   if (mod && e.key.toLowerCase() === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
   else if (mod && (e.key.toLowerCase() === "y" || (e.shiftKey && e.key.toLowerCase() === "z"))) { e.preventDefault(); redo(); }
   else if (!mod && e.key === "o") toggleLights();
-  else if (!mod && /^[1-6]$/.test(e.key)) showTab(Object.keys(TABS)[e.key - 1]);
+  else if (!mod && /^[1-6]$/.test(e.key)) {
+    const tab = Object.keys(TABS)[e.key - 1];
+    if (!(board.lightingOnly && KEY_TABS.includes(tab))) showTab(tab);
+  }
 });
 
 const t0 = performance.now();

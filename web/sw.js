@@ -1,7 +1,7 @@
 // Offline cache for the app shell, so the installed web app opens without a network.
-const CACHE = "openajazz-v7";
+const CACHE = "openajazz-v8";
 const SHELL = ["./", "index.html", "style.css", "app.js", "protocol.js", "effects.js", "data.js",
-  "icon.svg", "manifest.webmanifest", "ticker.js"];
+  "icon.svg", "manifest.webmanifest", "ticker.js", "licenses.txt"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)));

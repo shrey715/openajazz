@@ -20,6 +20,10 @@ from . import keys
 
 VENDOR_ID = 0x1A2C
 PRODUCTS = {0xA036: "USB (wired)", 0x8FFF: "2.4G dongle"}
+# AK820 Pro family, driven by ak820pro.py
+PRO_VENDOR_ID = 0x0C45
+PRO_PRODUCTS = {0x8009: "USB (wired)", 0x800A: "USB (wired)"}
+PRO_CONTROL_USAGE = (0xFF13, 0x01)
 MAGIC = bytes([0xAA, 0x55, 0xCC, 0x33])
 REPORT_LEN = 64
 CHUNK = 54  # payload bytes per bulk packet (64 - 4 magic - 1 cmd - 5 spare)
@@ -55,54 +59,19 @@ class HidInterface:
     interface: str
     is_control: bool
     bus: int = 0x03
+    board: keys.Board = keys.MAX_PLUS
 
     @property
     def connection(self) -> str:
         if self.bus == 0x05:
             return "Bluetooth"
-        return PRODUCTS.get(self.product_id, f"PID {self.product_id:04x}")
+        return {**PRODUCTS, **PRO_PRODUCTS}.get(self.product_id, f"PID {self.product_id:04x}")
 
 
 def _is_control_descriptor(desc: bytes) -> bool:
     # Usage Page (Vendor 0xFF02) followed by Usage (0x02) -- the collection
     # DeviceDriver.exe selects in sub_43fd60.
     return bytes([0x06, 0x02, 0xFF, 0x09, 0x02]) in desc
-
-
-def find_interfaces() -> list[HidInterface]:
-    found = []
-    for node in sorted(glob.glob(os.path.join(HIDRAW_ROOT, "hidraw*"))):
-        try:
-            uevent = open(os.path.join(node, "device/uevent")).read()
-            hid_id = next(l for l in uevent.splitlines() if l.startswith("HID_ID="))
-            bus, vid, pid = (int(x, 16) for x in hid_id.split("=")[1].split(":"))
-            desc = open(os.path.join(node, "device/report_descriptor"), "rb").read()
-            # Known USB ids, or any other link (e.g. Bluetooth) from the same
-            # vendor that exposes the config collection.
-            if vid != VENDOR_ID or (pid not in PRODUCTS and not _is_control_descriptor(desc)):
-                continue
-            iface = os.path.basename(os.path.realpath(os.path.join(node, "device/..")))
-        except (OSError, StopIteration, ValueError):
-            continue
-        found.append(HidInterface("/dev/" + os.path.basename(node), pid, iface,
-                                  _is_control_descriptor(desc), bus))
-    return found
-
-
-@dataclass
-class OtherInterface:
-    """One interface of a keyboard openajazz can't drive (for bug reports only)."""
-    path: str
-    vendor_id: int
-    product_id: int
-    name: str
-    interface: str
-    bus: int
-    usages: list[tuple[int, int]]  # (usage page, usage) per top-level collection
-
-    @property
-    def connection(self) -> str:
-        return BUS_NAMES[self.bus]
 
 
 def top_level_usages(desc: bytes) -> list[tuple[int, int]]:
@@ -137,6 +106,75 @@ def top_level_usages(desc: bytes) -> list[tuple[int, int]]:
     return found
 
 
+@dataclass
+class _Node:
+    path: str
+    bus: int
+    vid: int
+    pid: int
+    name: str
+    interface: str
+    device: object  # same value for every interface of one physical keyboard
+    descriptor: bytes
+    usages: list[tuple[int, int]]
+
+
+def _scan() -> list[_Node]:
+    nodes = []
+    for node in sorted(glob.glob(os.path.join(HIDRAW_ROOT, "hidraw*"))):
+        try:
+            with open(os.path.join(node, "device/uevent"), errors="replace") as f:
+                info = dict(l.rstrip("\n").split("=", 1) for l in f if "=" in l)
+            bus, vid, pid = (int(x, 16) for x in info["HID_ID"].split(":"))
+            with open(os.path.join(node, "device/report_descriptor"), "rb") as f:
+                desc = f.read()
+        except (OSError, KeyError, ValueError):
+            continue
+        parent = os.path.realpath(os.path.join(node, "device/.."))
+        # USB interfaces ("1-1:1.0") of one device share the part before the colon.
+        device = parent.rsplit(":", 1)[0] if bus == 0x03 else (bus, vid, pid)
+        nodes.append(_Node("/dev/" + os.path.basename(node), bus, vid, pid,
+                           info.get("HID_NAME", ""), os.path.basename(parent), device,
+                           desc, top_level_usages(desc)))
+    return nodes
+
+
+def find_interfaces() -> list[HidInterface]:
+    """Interfaces of the attached keyboards that openajazz can drive."""
+    nodes = _scan()
+    # 0c45:8009 also ships with firmware that has no 0xFF13 page and speaks another
+    # protocol, so the id alone isn't enough.
+    pro = {n.device for n in nodes if n.bus == 0x03 and n.vid == PRO_VENDOR_ID
+           and n.pid in PRO_PRODUCTS and PRO_CONTROL_USAGE in n.usages}
+    found = []
+    for n in nodes:
+        if n.device in pro:
+            found.append(HidInterface(n.path, n.pid, n.interface, PRO_CONTROL_USAGE in n.usages,
+                                      n.bus, keys.AK820_PRO))
+        # Known USB ids, or any other link (e.g. Bluetooth) from the same
+        # vendor that exposes the config collection.
+        elif n.vid == VENDOR_ID and (n.pid in PRODUCTS or _is_control_descriptor(n.descriptor)):
+            found.append(HidInterface(n.path, n.pid, n.interface,
+                                      _is_control_descriptor(n.descriptor), n.bus))
+    return found
+
+
+@dataclass
+class OtherInterface:
+    """One interface of a keyboard openajazz can't drive (for bug reports only)."""
+    path: str
+    vendor_id: int
+    product_id: int
+    name: str
+    interface: str
+    bus: int
+    usages: list[tuple[int, int]]  # (usage page, usage) per top-level collection
+
+    @property
+    def connection(self) -> str:
+        return BUS_NAMES[self.bus]
+
+
 def find_other_keyboards() -> list[OtherInterface]:
     """Every interface of the attached keyboards that find_interfaces() finds nothing on.
 
@@ -144,38 +182,25 @@ def find_other_keyboards() -> list[OtherInterface]:
     id), so this returns all keyboards. Nothing here is ever opened or written to.
     """
     supported = {i.path for i in find_interfaces()}
-    devices: dict[object, list[OtherInterface]] = {}
-    for node in sorted(glob.glob(os.path.join(HIDRAW_ROOT, "hidraw*"))):
-        path = "/dev/" + os.path.basename(node)
-        try:
-            with open(os.path.join(node, "device/uevent"), errors="replace") as f:
-                info = dict(l.rstrip("\n").split("=", 1) for l in f if "=" in l)
-            bus, vid, pid = (int(x, 16) for x in info["HID_ID"].split(":"))
-            with open(os.path.join(node, "device/report_descriptor"), "rb") as f:
-                usages = top_level_usages(f.read())
-        except (OSError, KeyError, ValueError):
-            continue
-        if bus not in BUS_NAMES:
-            continue
-        parent = os.path.realpath(os.path.join(node, "device/.."))
-        iface = os.path.basename(parent)
-        # USB interfaces ("1-1:1.0") of one device share the part before the colon.
-        device = parent.rsplit(":", 1)[0] if bus == 0x03 else (bus, vid, pid)
-        devices.setdefault(device, []).append(OtherInterface(
-            path, vid, pid, info.get("HID_NAME", ""), iface, bus, usages))
+    devices: dict[object, list[_Node]] = {}
+    for n in _scan():
+        if n.bus in BUS_NAMES:
+            devices.setdefault(n.device, []).append(n)
     # Keep whole devices: the settings interface usually isn't the typing one.
-    return [i for group in devices.values()
-            if any((0x01, 0x06) in i.usages for i in group)
-            and not any(i.path in supported for i in group) for i in group]
+    return [OtherInterface(n.path, n.vid, n.pid, n.name, n.interface, n.bus, n.usages)
+            for group in devices.values()
+            if any((0x01, 0x06) in n.usages for n in group)
+            and not any(n.path in supported for n in group) for n in group]
 
 
 def find_control_interface() -> HidInterface:
     controls = [i for i in find_interfaces() if i.is_control]
     if not controls:
-        raise DeviceError("no AK820 Max Plus control interface found "
-                          f"(looked for {VENDOR_ID:04x}:a036 / {VENDOR_ID:04x}:8fff)")
+        raise DeviceError("no supported keyboard found "
+                          f"(looked for {VENDOR_ID:04x}:a036, {VENDOR_ID:04x}:8fff and "
+                          f"{PRO_VENDOR_ID:04x}:8009)")
     # Prefer the wired connection if both the cable and the dongle are present.
-    controls.sort(key=lambda i: i.product_id != 0xA036)
+    controls.sort(key=lambda i: (i.board is not keys.MAX_PLUS, i.product_id != 0xA036))
     return controls[0]
 
 
@@ -221,6 +246,8 @@ SIMULATED_STATUS = (MAGIC + bytes([CMD_STATUS, 87, 2])).ljust(REPORT_LEN, b"\x00
 
 
 class Keyboard:
+    board = keys.MAX_PLUS
+
     def __init__(self, path: str | None = None, dry_run: bool = False, log=None):
         self.dry_run = dry_run
         self.log = log

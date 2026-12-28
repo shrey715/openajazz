@@ -9,7 +9,7 @@ const X0 = Math.min(...xs), X1 = Math.max(...xs), Y0 = Math.min(...ys), Y1 = Mat
 // led -> [u (0 left..1 right), v (0 top..1 bottom), row]
 export const POS = Object.fromEntries(DATA.keys.map((k, i) =>
   [k.led, [(xs[i] - X0) / (X1 - X0), (ys[i] - Y0) / (Y1 - Y0), k.row]]));
-const MODES = Object.fromEntries(DATA.modes.map((m) => [m.mode, m]));
+const MODES = Object.fromEntries([...DATA.modes, ...DATA.pro.modes].map((m) => [m.mode, m]));
 
 const clamp = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 
@@ -73,6 +73,7 @@ export function previewFrame({ mode, brightness, speed, direction, color }, t, c
   const rev = Boolean(m.attr & A.direction) && direction === 1;
   const bscale = m.attr & A.brightness ? brightnessScale(brightness) : 1;
   if (REACTIVE.has(mode)) presses = [...presses, ...autoPresses(t)];
+  mode = DATA.pro.previewAs[mode] ?? mode;  // AK820 Pro effects borrow the closest formula
   const out = {};
   for (const [ledStr, [u, v, row]] of Object.entries(POS)) {
     const led = Number(ledStr);

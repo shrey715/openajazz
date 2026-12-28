@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Experimental lighting support for the AK820 Pro family (USB ID `0c45:8009` or `0c45:800a`, cable only), which includes some boards sold as AK820 Max or Max Plus: effects, per-key colours, live preview and music sync, in the web app, desktop app, TUI and CLI. We haven't tried it on a real keyboard, so please report how it goes. Remaps, macros and settings aren't supported on it.
+- That support is built on [igordev96/AJAZZ-AK820-Pro-Driver](https://github.com/igordev96/AJAZZ-AK820-Pro-Driver), [deddroid/ak820-rs](https://github.com/deddroid/ak820-rs) and [hcristosm/ak820-linux](https://github.com/hcristosm/ak820-linux) (all MIT).
+- The udev rule covers the new boards. On Linux, run `openajazz udev --install` again if you have one.
 - `openajazz devices` also lists keyboards it doesn't support, with their USB IDs and HID usages, so you can paste them into an issue. With `--json`, these entries have `"supported": false`.
 
 ## 0.5.0

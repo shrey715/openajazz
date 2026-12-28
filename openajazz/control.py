@@ -49,8 +49,9 @@ def lights_on(kb: Keyboard, st: dict):
     light = st["light"]
     if light["mode"] == keys.CUSTOM_MODE:
         kb.set_custom_colors(state.colors_from_json(st["colors"]), light["brightness"])
-    elif light["mode"] in (keys.MUSIC_MODE, keys.SCREEN_MODE):
-        kb.set_light(7, light["brightness"], light["speed"], 0, keys.RAINBOW)
+    elif kb.board.fit_mode(light["mode"]) != light["mode"]:
+        # host-driven, or saved with another keyboard model
+        kb.set_light(kb.board.static_mode, light["brightness"], light["speed"], 0, keys.RAINBOW)
     else:
         kb.set_light(light["mode"], light["brightness"], light["speed"],
                      light["direction"], light["color"])
@@ -94,6 +95,8 @@ def replay_keys(kb: Keyboard, st: dict):
 
 
 def restore_key(kb: Keyboard, st: dict, layer: int, src: int):
+    if kb.board.lighting_only:
+        kb.reset_keys()  # raises, before the saved remaps are touched
     st["remaps"].pop(f"{layer}:{src}", None)
     st["macros"].pop(f"{layer}:{src}", None)
     replay_keys(kb, st)

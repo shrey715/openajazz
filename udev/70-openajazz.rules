@@ -1,5 +1,7 @@
-# openajazz: let the logged-in user open the config interface (USB interface 0)
+# openajazz: let the logged-in user open the config interface
 # of supported AJAZZ keyboards. The typing interfaces stay root-only, so nothing
 # can read keystrokes through this rule.
 #   AK820 Max Plus: wired 1a2c:a036, 2.4G dongle 1a2c:8fff
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1a2c", ATTRS{idProduct}=="a036|8fff", DEVPATH=="*:1.0/*", TAG+="uaccess"
+#   AK820 Pro family: wired 0c45:8009, 0c45:800a (its config interface is number 3)
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="8009|800a", DEVPATH=="*:1.3/*", TAG+="uaccess"

@@ -78,9 +78,10 @@ def frame(mode: int, brightness: int, speed: int, direction: int, color: int, t:
     if mode == keys.CUSTOM_MODE:
         b = brightness_scale(brightness)
         return {led: tuple(int(c * b) for c in rgb) for led, rgb in (custom or {}).items()}
-    if mode not in keys.LIGHT_MODES or mode in (keys.MUSIC_MODE, keys.SCREEN_MODE):
+    if mode not in keys.ALL_MODES or mode in (keys.MUSIC_MODE, keys.SCREEN_MODE):
         return {}
-    attr = keys.LIGHT_MODES[mode][1]
+    attr = keys.ALL_MODES[mode][1]
+    mode = keys.PRO_PREVIEW_AS.get(mode, mode)
     sp = 0.25 + 0.3 * (speed - 1) if attr & keys.ATTR_SPEED else 0.5
     fixed = None
     if attr & keys.ATTR_COLOR and color != keys.RAINBOW:

@@ -88,7 +88,8 @@
         <div>
           <h2>Connect your AJAZZ keyboard</h2>
           <p>Plug in the USB cable or the 2.4G dongle, press <b>Connect</b> and pick the keyboard.
-            Nothing to install. Supported so far: <b>AK820 Max Plus</b>.</p>
+            Nothing to install. Works with the <b>AK820 Max Plus</b>, plus experimental
+            lighting for the <b>AK820 Pro family</b> (USB cable only).</p>
           <p id="welcome-note" class="muted small"></p>
         </div>
         <div class="welcome-actions">
@@ -281,14 +282,16 @@
       <!-- SETTINGS -->
       <section id="tab-settings" class="panel">
         <div class="cards three">
-          <div class="card">
+          <p id="lighting-only" class="muted hidden">Only lighting is supported on the AK820 Pro family so far:
+            effects, per-key colours, live preview and music sync.</p>
+          <div class="card keys-only">
             <div class="card-head"><h3>Sleep after</h3></div>
             <div class="seg vertical" id="sleep">
               <button data-v="1">5 minutes</button><button data-v="2">15 minutes</button>
               <button data-v="3">30 minutes</button><button data-v="4">Never</button>
             </div>
           </div>
-          <div class="card">
+          <div class="card keys-only">
             <div class="card-head"><h3>Key response</h3></div>
             <div class="seg vertical" id="response">
               <button data-v="1">Gear 1 (fastest)</button><button data-v="2">Gear 2</button><button data-v="3">Gear 3</button>
@@ -298,7 +301,7 @@
           </div>
           <div class="card">
             <div class="card-head"><h3>Keyboard</h3></div>
-            <button id="factory" class="btn danger block">Restore factory settings</button>
+            <button id="factory" class="btn danger block keys-only">Restore factory settings</button>
             <details class="log">
               <summary>Packet log</summary>
               <pre id="log"></pre>
@@ -314,6 +317,12 @@
             <code class="copy" id="udev-cmd">curl -fsSL https://raw.githubusercontent.com/shrey715/openajazz/main/udev/70-openajazz.rules | sudo tee /etc/udev/rules.d/70-openajazz.rules && sudo udevadm control --reload && sudo udevadm trigger</code></p>
           <p>The keyboard can't report its settings back, so this page remembers what it last sent, in your browser.
             Prefer the terminal? <a href="https://github.com/shrey715/openajazz#install">openajazz</a> has a CLI, a TUI and an AppImage.</p>
+          <p class="muted small">AK820 Pro family support is built on work by
+            <a href="https://github.com/igordev96/AJAZZ-AK820-Pro-Driver" target="_blank" rel="noopener">igordev96</a>,
+            <a href="https://github.com/deddroid/ak820-rs" target="_blank" rel="noopener">deddroid</a> and
+            <a href="https://github.com/hcristosm/ak820-linux" target="_blank" rel="noopener">hcristosm</a>; effect previews by
+            <a href="https://github.com/prasoondev/ajazz-linux" target="_blank" rel="noopener">prasoondev</a>.
+            All MIT licensed: <a href="licenses.txt" target="_blank">licence notices</a>.</p>
         </div>
       </section>
     </div>

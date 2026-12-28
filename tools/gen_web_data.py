@@ -16,13 +16,22 @@ from openajazz import __version__, keys, patterns  # noqa: E402
 OUT = ROOT / "web" / "data.js"
 
 
+def modes(board: keys.Board) -> list:
+    return [{"mode": m, "name": n, "attr": a, "slug": board.slug(m) or None}
+            for m, (n, a) in board.modes.items()]
+
+
 def render() -> str:
     data = {
         "version": __version__,
         "keys": [{"code": c, "label": l, "led": led, "row": r, "col": col,
                   "rect": keys.KEY_RECTS[led]} for c, l, led, r, col in keys.PHYSICAL_KEYS],
-        "modes": [{"mode": m, "name": n, "attr": a, "slug": keys.SLUG_BY_MODE.get(m)}
-                  for m, (n, a) in keys.LIGHT_MODES.items()],
+        "modes": modes(keys.MAX_PLUS),
+        "pro": {"modes": modes(keys.AK820_PRO), "base": keys.PRO_MODE_BASE,
+                "customEffect": keys.PRO_CUSTOM_EFFECT, "previewAs": keys.PRO_PREVIEW_AS,
+                "indexByLed": keys.PRO_INDEX_BY_LED},
+        "boards": {k: {"name": b.name, "staticMode": b.static_mode, "lightingOnly": b.lighting_only}
+                   for k, b in (("maxPlus", keys.MAX_PLUS), ("pro", keys.AK820_PRO))},
         "palette": [{"name": n, "rgb": rgb} for n, rgb in keys.PALETTE],
         "hid": keys.HID_USAGES,
         "media": keys.MEDIA_CODES,

@@ -116,3 +116,33 @@ can only be changed over the cable or the dongle.
 
 Firmware update (separate `700N(0X3B4F)…exe` updater), music/screen-rhythm
 analysis (host side), command `0A`, mouse-button assignments.
+
+# AK820 Pro family (`0c45:8009`, `0c45:800a`)
+
+A different protocol on different electronics, sold under similar names. Nothing here
+was recovered or tested by openajazz: it is a summary of the MIT-licensed
+[igordev96/AJAZZ-AK820-Pro-Driver](https://github.com/igordev96/AJAZZ-AK820-Pro-Driver),
+[deddroid/ak820-rs](https://github.com/deddroid/ak820-rs) and
+[hcristosm/ak820-linux](https://github.com/hcristosm/ak820-linux), which agree with each
+other and were tested on real AK820 Pros. Read their docs for keys, macros, the screen,
+the clock and the 2.4G dongle.
+
+Commands are 64-byte **feature** reports (report ID 0) on usage page `0xFF13`, usage
+`0x01` (USB interface 3). Page `0xFF68` takes screen images. The same USB IDs also ship
+with firmware that has `0xFF67` instead of `0xFF13` and another protocol, so check the
+interface, never only the ID.
+
+A command is `04 <cmd>` with the number of data packets that follow in byte 8. Reading the
+feature report back gives `04 <cmd> 00 <status>`: `01` accepted, `ff` refused, `00` not
+handled yet. A change is one session:
+
+`04 18` → `04 <cmd> … <count>` → data packets → `04 02` (commit) → `04 F0` (save)
+
+| cmd | data |
+|---|---|
+| `13` | effect, 1 packet: `[0]` effect, `[1..3]` RGB, `[8]` rainbow, `[9]` brightness, `[10]` speed, `[11]` direction, `[14..15]` `AA 55`. Effect `00` is off, `80` is per-key colours |
+| `23` | per-key colours, 9 packets: `[index, R, G, B]` at `index × 4`, ending in `AA 55` |
+| `20` | live frame, 8 packets of `[index, R, G, B]`, then `04 02`. No begin or save; the saved effect returns when frames stop |
+
+Key remaps (`11`, `27`) replace the whole key table at once. openajazz doesn't send them,
+because the key layout is only known for the AK820 Pro itself.

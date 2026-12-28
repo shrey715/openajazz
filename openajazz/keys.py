@@ -4,7 +4,10 @@ Sources (vendor installer v1.0.4.6):
   * PHYSICAL_KEYS / lighting modes: layouts/kb-k600t.xml
   * MEDIA codes: XYUI.dll  KeyFuncControl::InitItemInfo item data
   * HID usages: USB HID Usage Tables, keyboard page (0x07)
+  * PRO_*: see ak820pro.py
 """
+
+from dataclasses import dataclass
 
 # HID keyboard-page usages, canonical lowercase names.
 HID_USAGES = {
@@ -139,6 +142,70 @@ EFFECT_SLUGS = {
 }
 SLUG_BY_MODE = {mode: slug for slug, mode in EFFECT_SLUGS.items()}
 CUSTOM_MODE, MUSIC_MODE, SCREEN_MODE = 24, 22, 23
+
+# AK820 Pro family (0c45:8009).  Effect list and key indices from the MIT-licensed
+# igordev96/AJAZZ-AK820-Pro-Driver, deddroid/ak820-rs and hcristosm/ak820-linux.
+# Our mode number is 100 + the firmware's, so it never clashes with LIGHT_MODES.
+PRO_MODE_BASE = 100
+PRO_CUSTOM_EFFECT = 0x80  # the firmware's number for per-key colours
+PRO_MODES = {
+    101: ("Static", 65), 102: ("Single on", 67), 103: ("Single off", 67),
+    104: ("Glittering", 67), 105: ("Falling", 67), 106: ("Colourful", 3),
+    107: ("Breathing", 67), 108: ("Spectrum", 3), 109: ("Outward", 67),
+    110: ("Scrolling (down / up)", 71), 111: ("Rolling", 71), 112: ("Rotating", 71),
+    113: ("Explode", 67), 114: ("Launch", 67), 115: ("Ripples", 67),
+    116: ("Flowing", 71), 117: ("Pulsating", 67), 118: ("Tilt", 71),
+    119: ("Shuttle", 67), CUSTOM_MODE: LIGHT_MODES[CUSTOM_MODE],
+}
+PRO_SLUGS = {
+    "static": 101, "single-on": 102, "single-off": 103, "glittering": 104, "falling": 105,
+    "colourful": 106, "breathing": 107, "spectrum": 108, "outward": 109, "scrolling": 110,
+    "rolling": 111, "rotating": 112, "explode": 113, "launch": 114, "ripples": 115,
+    "flowing": 116, "pulsating": 117, "tilt": 118, "shuttle": 119, "custom": CUSTOM_MODE,
+}
+# On-screen previews borrow the closest formula in effects.py.
+PRO_PREVIEW_AS = {
+    101: 7, 102: 11, 103: 11, 104: 2, 105: 3, 106: 5, 107: 8, 108: 5, 109: 6, 110: 3,
+    111: 1, 112: 17, 113: 6, 114: 9, 115: 6, 116: 18, 117: 8, 118: 1, 119: 9,
+}
+# HID usage -> key index (also the light index).  This board has no End key.
+PRO_KEY_INDEX = {
+    0x29: 1, **{0x3A + i: 2 + i for i in range(12)}, 0x4C: 119,          # Esc F1..F12 Del
+    0x35: 19, **{0x1E + i: 20 + i for i in range(10)}, 0x2D: 30, 0x2E: 31, 0x2A: 103, 0x4A: 117,
+    0x2B: 37, **{c: 38 + i for i, c in enumerate(
+        (0x14, 0x1A, 0x08, 0x15, 0x17, 0x1C, 0x18, 0x0C, 0x12, 0x13, 0x2F, 0x30))}, 0x31: 67, 0x4B: 118,
+    0x39: 55, **{c: 56 + i for i, c in enumerate(
+        (0x04, 0x16, 0x07, 0x09, 0x0A, 0x0B, 0x0D, 0x0E, 0x0F, 0x33, 0x34))}, 0x28: 85, 0x4E: 121,
+    0xE1: 73, **{c: 74 + i for i, c in enumerate(
+        (0x1D, 0x1B, 0x06, 0x19, 0x05, 0x11, 0x10, 0x36, 0x37, 0x38, 0xE5))}, 0x52: 101,
+    0xE0: 91, 0xE3: 92, 0xE2: 93, 0x2C: 94, 0xE6: 95, FN_CODE: 96, 0xE4: 98,
+    0x50: 99, 0x51: 100, 0x4F: 102,
+}
+PRO_INDEX_BY_LED = {LED_BY_CODE[code]: index for code, index in PRO_KEY_INDEX.items()}
+
+ALL_MODES = {**LIGHT_MODES, **PRO_MODES}
+
+
+@dataclass(frozen=True, eq=False)
+class Board:
+    """What the apps need to know about a keyboard model."""
+    name: str
+    modes: dict
+    slugs: dict
+    static_mode: int
+    lighting_only: bool = False
+
+    def slug(self, mode: int) -> str:
+        return next((s for s, m in self.slugs.items() if m == mode), "")
+
+    def fit_mode(self, mode: int) -> int:
+        """`mode` if this board has it as a stored effect, else its static effect."""
+        ok = mode in self.modes and mode not in (MUSIC_MODE, SCREEN_MODE)
+        return mode if ok else self.static_mode
+
+
+MAX_PLUS = Board("AK820 Max Plus", LIGHT_MODES, EFFECT_SLUGS, 7)
+AK820_PRO = Board("AK820 Pro family", PRO_MODES, PRO_SLUGS, 101, lighting_only=True)
 DEFAULT_BRIGHTNESS, DEFAULT_SPEED, MAX_LEVEL = 5, 4, 5
 
 # Fixed effect palette, colorindex 0..7 (vendor buttons 0x58..0x5F).
@@ -155,16 +222,18 @@ DIRECTIONS = {"left-to-right": 0, "right-to-left": 1}  # hardware-verified
 # Status reply byte 6 (hardware-verified by prasoondev/ajazz-linux).
 POWER_STATES = {0: "no keyboard / no data", 1: "charging", 2: "on battery",
                 3: "fully charged"}
+POWER_CABLE = 4  # ours: AK820 Pro family, which doesn't report its battery over the cable
+POWER_STATES[POWER_CABLE] = "on the cable"
 
 
-def effect_mode(name: str) -> int:
+def effect_mode(name: str, board: Board = MAX_PLUS) -> int:
     """Lighting mode from a slug ('breathing'), a number ('8') or a name prefix."""
     n = name.strip().lower()
     if n.isdigit():
         return int(n)
-    if n in EFFECT_SLUGS:
-        return EFFECT_SLUGS[n]
-    hits = [m for m, (title, _) in LIGHT_MODES.items() if title.lower().startswith(n)]
+    if n in board.slugs:
+        return board.slugs[n]
+    hits = [m for m, (title, _) in board.modes.items() if title.lower().startswith(n)]
     if len(hits) == 1:
         return hits[0]
     raise KeyError(f"unknown effect '{name}' (try `openajazz modes`)")

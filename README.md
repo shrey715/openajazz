@@ -11,7 +11,10 @@ Control **AJAZZ keyboards** without the Windows app: lighting effects, per-key R
 
 | Keyboard | Wired | 2.4G dongle | Bluetooth |
 |---|---|---|---|
-| AK820 Max Plus (tri-mode RGB) | yes | yes | no (the keyboard doesn't expose settings over Bluetooth) |
+| AK820 Max Plus (tri-mode RGB, USB ID `1a2c:a036`) | yes | yes | no (the keyboard doesn't expose settings over Bluetooth) |
+| AK820 Pro family (USB ID `0c45:8009` or `0c45:800a`) | **experimental**, lighting only | no | no |
+
+AJAZZ sells different electronics under the same name, so go by the USB ID, not the box: some boards sold as "AK820 Max" or "Max Plus" belong to the second row. We don't own one, so that support is written from other people's tested work (see [credits](#credits)) and hasn't been tried by us on a real keyboard. It covers effects, per-key colours, live preview and music sync; remaps, macros, settings, the screen and the clock aren't supported. Boards with the same ID but the newer web-driver firmware (no `ff13` in `openajazz devices`) aren't supported either.
 
 Have another AJAZZ board? Plug it in, run `openajazz devices` on Linux (it lists unsupported keyboards too), and open an issue with that board's lines and the name of the vendor driver package.
 
@@ -65,5 +68,13 @@ More detail: [CHANGELOG](https://github.com/shrey715/openajazz/blob/main/CHANGEL
 ## Credits
 
 Hardware test results, the colour palette, live-frame behaviour and the effect previews come from [prasoondev/ajazz-linux](https://github.com/prasoondev/ajazz-linux) (MIT).
+
+AK820 Pro family support is built on the protocol work, effect lists and key tables of these projects, all MIT:
+
+- [igordev96/AJAZZ-AK820-Pro-Driver](https://github.com/igordev96/AJAZZ-AK820-Pro-Driver), a full browser driver for the AK820 Pro, with remaps and the screen
+- [deddroid/ak820-rs](https://github.com/deddroid/ak820-rs), a Linux and Windows app and CLI
+- [hcristosm/ak820-linux](https://github.com/hcristosm/ak820-linux), a Linux app and CLI
+
+If you have an AK820 Pro, try them too: they do more on that keyboard than openajazz does. Their licence notices are in [THIRD_PARTY_NOTICES.txt](https://github.com/shrey715/openajazz/blob/main/THIRD_PARTY_NOTICES.txt).
 
 MIT licensed. "AJAZZ" and "AK820" are trademarks of their owner, used here only to say what hardware this is for.

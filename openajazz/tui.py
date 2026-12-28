@@ -21,7 +21,8 @@ from textual.widgets.option_list import Option
 
 from . import __version__, control, effects, keys, patterns, state
 from .cli import NAMED_COLORS, parse_color
-from .protocol import DeviceError, Keyboard, find_interfaces
+from .device import AnyKeyboard, open_keyboard
+from .protocol import DeviceError, find_interfaces
 
 TARGET_OPTIONS = ([(f"key · {n}", c) for n, c in keys.HID_USAGES.items()] +
                   [(f"media · {n}", c) for n, c in keys.MEDIA_CODES.items()])
@@ -30,6 +31,7 @@ SWATCHES = ["red", "orange", "yellow", "green", "cyan", "blue", "purple", "pink"
             "white", "off"]
 SLEEP_LABELS = ["5 min", "15 min", "30 min", "never"]
 TABS = ["tab-light", "tab-rgb", "tab-remap", "tab-macro", "tab-music", "tab-settings"]
+KEY_TABS = ("tab-remap", "tab-macro", "tab-settings")  # not on lighting-only keyboards
 UNDO_LIMIT = 50
 
 HELP = f"""\
@@ -372,7 +374,8 @@ class AK820App(App):
     def __init__(self, device: str | None = None, dry_run: bool = False):
         super().__init__()
         self.device_path, self.dry_run = device, dry_run
-        self.kb: Keyboard | None = None
+        self.kb: AnyKeyboard | None = None
+        self.board = keys.MAX_PLUS
         self.lock = threading.Lock()
         self.state = state.load()
         self.brush = (255, 255, 255)
@@ -413,10 +416,7 @@ class AK820App(App):
     def compose_lighting(self) -> ComposeResult:
         light = self.state["light"]
         with Horizontal(id="light-body"):
-            yield OptionList(*[Option(f"{n:>2}  {name}", id=str(n))
-                               for n, (name, _) in keys.LIGHT_MODES.items()
-                               if n not in (keys.MUSIC_MODE, keys.SCREEN_MODE)],
-                             id="mode-list")
+            yield OptionList(id="mode-list")
             with VerticalScroll(id="light-params"):
                 yield Label("", id="mode-title")
                 yield Label("", id="mode-hint", classes="caption")
@@ -574,12 +574,7 @@ class AK820App(App):
         self.query_one("#remap-table", DataTable).add_columns("key", "→", "function")
         self.query_one("#macro-table", DataTable).add_columns("key", "events", "repeat")
 
-        mode = self.state["light"]["mode"]
-        mode_list = self.query_one("#mode-list", OptionList)
-        try:
-            mode_list.highlighted = mode_list.get_option_index(str(mode))
-        except Exception:
-            mode_list.highlighted = 0
+        self.use_board(self.board)
         self.set_brush(self.brush)
         self.set_brush2(self.brush2)
         saved = state.colors_from_json(self.state["colors"])
@@ -594,14 +589,30 @@ class AK820App(App):
         self.set_interval(1 / 12, self.animate_preview)
         self.connect()
 
+    def use_board(self, board: keys.Board):
+        """Show the effects and tabs this keyboard model has."""
+        self.board = board
+        mode_list = self.query_one("#mode-list", OptionList)
+        mode_list.clear_options()
+        mode_list.add_options([Option(f"{n % keys.PRO_MODE_BASE:>2}  {name}", id=str(n))
+                               for n, (name, _) in board.modes.items()
+                               if n not in (keys.MUSIC_MODE, keys.SCREEN_MODE)])
+        mode_list.highlighted = mode_list.get_option_index(
+            str(board.fit_mode(self.state["light"]["mode"])))
+        tabs = self.query_one(TabbedContent)
+        for tab in KEY_TABS:
+            (tabs.hide_tab if board.lighting_only else tabs.show_tab)(tab)
+
     def connect(self):
         try:
-            self.kb = Keyboard(self.device_path, dry_run=self.dry_run, log=self.log_packet)
+            self.kb = open_keyboard(self.device_path, dry_run=self.dry_run, log=self.log_packet)
         except DeviceError as e:
             self.query_one("#conn", Static).update("[red]●[/] not connected")
             self.log_msg(f"[red]{e}[/]")
             self.notify(str(e), title="keyboard not available", severity="error", timeout=8)
             return
+        if self.kb.board is not self.board:
+            self.use_board(self.kb.board)
         if self.dry_run:
             self.query_one("#conn", Static).update("[blue]●[/] dry run [dim](nothing is sent)[/]")
         else:
@@ -623,6 +634,9 @@ class AK820App(App):
     # -- actions -----------------------------------------------------------
 
     def action_tab(self, index: int):
+        if self.board.lighting_only and TABS[index] in KEY_TABS:
+            self.notify(f"only lighting is supported on the {self.board.name} so far")
+            return
         self.query_one(TabbedContent).active = TABS[index]
 
     def action_toggle_log(self):
@@ -727,7 +741,7 @@ class AK820App(App):
 
     def current_mode(self) -> int:
         option = self.query_one("#mode-list", OptionList).highlighted_option
-        return int(option.id) if option else self.state["light"]["mode"]
+        return int(option.id) if option else self.board.fit_mode(self.state["light"]["mode"])
 
     def light_values(self) -> dict:
         return {"mode": self.current_mode(),
@@ -748,8 +762,8 @@ class AK820App(App):
     @on(OptionList.OptionHighlighted, "#mode-list")
     def mode_highlighted(self):
         mode = self.current_mode()
-        name, attr = keys.LIGHT_MODES.get(mode, ("?", 0))
-        self.query_one("#mode-title", Label).update(f"{mode}. {name}")
+        name, attr = keys.ALL_MODES.get(mode, ("?", 0))
+        self.query_one("#mode-title", Label).update(f"{mode % keys.PRO_MODE_BASE}. {name}")
         uses = {"#brightness": keys.ATTR_BRIGHTNESS, "#speed": keys.ATTR_SPEED,
                 "#direction": keys.ATTR_DIRECTION, "#colorindex": keys.ATTR_COLOR}
         for selector, bit in uses.items():
@@ -767,7 +781,7 @@ class AK820App(App):
     @on(Button.Pressed, "#apply-light")
     def apply_light(self):
         light = self.light_values()
-        name = keys.LIGHT_MODES.get(light["mode"], ("?",))[0]
+        name = keys.ALL_MODES.get(light["mode"], ("?",))[0]
         if light["mode"] == keys.CUSTOM_MODE:
             colors = state.colors_from_json(self.state["colors"])
             fn = lambda: control.upload_custom(self.kb, self.state, colors, light["brightness"])

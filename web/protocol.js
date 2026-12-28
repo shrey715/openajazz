@@ -12,6 +12,14 @@ const CMD = {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+export const BOARDS = {
+  maxPlus: { ...DATA.boards.maxPlus, modes: DATA.modes },
+  pro: { ...DATA.boards.pro, modes: DATA.pro.modes },
+};
+// `mode` if the board has it as a stored effect, else its static effect
+export const fitMode = (board, mode) =>
+  (mode !== 22 && mode !== 23 && board.modes.some((m) => m.mode === mode) ? mode : board.staticMode);
+
 export const hidSupported = () => "hid" in navigator;
 
 // -- keys ------------------------------------------------------------------
@@ -64,6 +72,7 @@ export function parseMacroEvents(text, defaultDelay = 10) {
 export class Keyboard {
   constructor(device, { log = () => {}, simulated = false } = {}) {
     this.device = device;
+    this.board = BOARDS.maxPlus;
     this.simulated = simulated;
     this.log = log;
     this.replies = [];
@@ -78,19 +87,6 @@ export class Keyboard {
 
   static isControl(device) {
     return device.collections.some((c) => c.usagePage === 0xff02 && c.usage === 0x02);
-  }
-
-  static async request(opts) {
-    const devices = await navigator.hid.requestDevice({ filters: Keyboard.filters() });
-    const dev = devices.find(Keyboard.isControl);
-    return dev ? Keyboard.open(dev, opts) : null;
-  }
-
-  static async reconnect(opts) {
-    if (!hidSupported()) return null;
-    const devices = await navigator.hid.getDevices();
-    const dev = devices.find((d) => d.vendorId === VENDOR_ID && Keyboard.isControl(d));
-    return dev ? Keyboard.open(dev, opts) : null;
   }
 
   static async open(device, opts) {
@@ -241,6 +237,203 @@ export class Keyboard {
   async factoryReset() { await this.send(CMD.FACTORY_RESET); await sleep(100); }
 }
 
+// -- AK820 Pro family (0c45:8009, HID page 0xFF13), port of openajazz/ak820pro.py --
+// Protocol, key indices and effect list from the MIT-licensed igordev96/AJAZZ-AK820-Pro-Driver,
+// deddroid/ak820-rs and hcristosm/ak820-linux. Notices: licenses.txt.
+const PRO = {
+  VENDOR_ID: 0x0c45, PRODUCT_IDS: [0x8009, 0x800a], PACKET: 64,
+  BEGIN: 0x18, COMMIT: 0x02, SAVE: 0xf0, LIGHT: 0x13, KEY_COLORS: 0x23, LIVE: 0x20,
+  OK: 0x01, PAUSE: 35, ANNOUNCE_PAUSE: 120, REPLY_TIMEOUT: 3000, FRAME_MS: 50,
+};
+
+export const proPackets = {
+  control(cmd, count = 0) {
+    const p = new Uint8Array(PRO.PACKET);
+    p.set([0x04, cmd]); p[8] = count;
+    return p;
+  },
+  light(effect, { rgb = [0, 0, 0], rainbow = false, brightness = 0, speed = 0, direction = 0 } = {}) {
+    const p = new Uint8Array(PRO.PACKET);
+    p[0] = effect;
+    p.set(rgb, 1);
+    p.set([rainbow ? 1 : 0, brightness, speed, direction], 8);
+    p.set([0xaa, 0x55], 14);
+    return p;
+  },
+  // [index, rgb] for every key of the board, black unless it has a colour
+  byKeyIndex: (colors) => Object.entries(DATA.pro.indexByLed)
+    .map(([led, index]) => [index, colors[led] ?? [0, 0, 0]]).sort((a, b) => a[0] - b[0]),
+  colorTable(colors) {
+    const p = new Uint8Array(576);
+    for (const [index, rgb] of proPackets.byKeyIndex(colors)) p.set([index, ...rgb], index * 4);
+    p.set([0xaa, 0x55], 574);
+    return p;
+  },
+  live(colors) {
+    const p = new Uint8Array(512);
+    proPackets.byKeyIndex(colors).forEach(([index, rgb], i) => p.set([index, ...rgb], i * 4));
+    return p;
+  },
+};
+
+// Not a subclass of Keyboard: an inherited method would send the wrong board's packets.
+export class Ak820Pro {
+  constructor(device, { log = () => {}, simulated = false } = {}) {
+    this.device = device;
+    this.board = BOARDS.pro;
+    this.simulated = simulated;
+    this.log = log;
+    this.queue = Promise.resolve();
+    this.nextFrame = 0;
+    this.pendingFrame = null;
+  }
+
+  static filters() {
+    return PRO.PRODUCT_IDS.map((productId) => ({ vendorId: PRO.VENDOR_ID, productId, usagePage: 0xff13, usage: 0x01 }));
+  }
+
+  // The same ids also ship with firmware that has no 0xFF13 page and another protocol.
+  static isControl(device) {
+    return device.vendorId === PRO.VENDOR_ID && PRO.PRODUCT_IDS.includes(device.productId)
+      && device.collections.some((c) => c.usagePage === 0xff13 && c.usage === 0x01);
+  }
+
+  get name() { return this.simulated ? "simulated keyboard" : `${this.board.name}, USB`; }
+
+  async close() { await this.device?.close().catch(() => {}); }
+
+  // One session at a time: the firmware has a single reply slot.
+  _locked(fn) {
+    const run = this.queue.then(fn, fn);
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  _pause(ms) { return this.simulated || ms <= 0 ? null : sleep(ms); }
+
+  async _send(packet, log = true) {
+    if (log) {
+      let end = packet.length;
+      while (end > 2 && packet[end - 1] === 0) end--;
+      this.log(Array.from(packet.slice(0, end), (b) => b.toString(16).padStart(2, "0")).join(" "));
+    }
+    if (!this.simulated) await this.device.sendFeatureReport(0, packet);
+  }
+
+  // Until the firmware has handled a command, a read returns our own packet with status 0.
+  async _command(cmd, count = 0) {
+    await this._pause(PRO.PAUSE);
+    await this._send(proPackets.control(cmd, count));
+    if (this.simulated) return PRO.OK;
+    const deadline = Date.now() + PRO.REPLY_TIMEOUT;
+    while (Date.now() < deadline) {
+      await sleep(PRO.PAUSE);
+      const view = await this.device.receiveFeatureReport(0).catch(() => null);
+      if (!view) continue;  // a failed read; the next one may work
+      let r = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+      if (r[0] === 0 && r[1] === 0x04) r = r.subarray(1);  // report id included
+      if (r[1] === cmd && r[3]) return r[3];
+    }
+    return null;
+  }
+
+  async _expectOk(cmd, count) {
+    const status = await this._command(cmd, count);
+    if (status === PRO.OK) return;
+    await this._send(proPackets.control(PRO.SAVE));  // closes the session, nothing was committed
+    throw new Error(status === null ? "the keyboard didn't answer"
+      : `the keyboard refused the change (command ${cmd.toString(16)}, status ${status.toString(16)})`);
+  }
+
+  async _session(cmd, data) {
+    await this._expectOk(PRO.BEGIN);
+    await this._expectOk(cmd, data.length / PRO.PACKET);
+    await this._pause(PRO.ANNOUNCE_PAUSE);
+    for (let i = 0; i < data.length; i += PRO.PACKET) {
+      await this._pause(PRO.PAUSE);
+      await this._send(data.slice(i, i + PRO.PACKET));
+    }
+    await this._expectOk(PRO.COMMIT);
+    await this._command(PRO.SAVE);
+  }
+
+  // The battery isn't reported over the cable.
+  async status() {
+    return { battery: null, power: 4, powerName: DATA.powerStates[4], online: true, onCharger: false };
+  }
+
+  setLight(mode, brightness = 5, speed = 4, direction = 0, color = DATA.rainbow) {
+    const m = this.board.modes.find((x) => x.mode === mode);
+    if (!m) return Promise.reject(new Error(`effect ${mode} doesn't exist on this keyboard`));
+    const rgb = DATA.palette[color].rgb;
+    return this._locked(() => this._session(PRO.LIGHT, proPackets.light(mode - DATA.pro.base, {
+      rgb: rgb ?? [255, 0, 0], rainbow: !rgb && !!(m.attr & DATA.attr.color), brightness, speed,
+      direction: m.attr & DATA.attr.direction ? direction : 0,
+    })));
+  }
+
+  setCustomColors(colors, brightness = 5) {
+    const table = proPackets.colorTable(colors);
+    return this._locked(async () => {
+      await this._session(PRO.LIGHT, proPackets.light(DATA.pro.customEffect, { brightness }));
+      await this._session(PRO.KEY_COLORS, table);
+    });
+  }
+
+  lightsOff() { return this._locked(() => this._session(PRO.LIGHT, proPackets.light(0))); }
+
+  // Frames show right away, and the saved effect returns when they stop.
+  async enterLiveMode() {}
+
+  // Only the newest frame matters, so a frame that is still waiting is replaced.
+  sendFrame(colors) {
+    const waiting = this.pendingFrame !== null;
+    this.pendingFrame = proPackets.live(colors);
+    if (waiting) return this.frameDone;
+    this.frameDone = this._locked(async () => {
+      await this._pause(this.nextFrame - Date.now());
+      this.nextFrame = Date.now() + PRO.FRAME_MS;
+      const data = this.pendingFrame;
+      this.pendingFrame = null;
+      await this._pause(5);
+      await this._send(proPackets.control(PRO.LIVE, data.length / PRO.PACKET), false);
+      for (let i = 0; i < data.length; i += PRO.PACKET) {
+        await this._pause(2);
+        await this._send(data.slice(i, i + PRO.PACKET), false);
+      }
+      await this._pause(5);
+      await this._send(proPackets.control(PRO.COMMIT), false);
+      await this._pause(5);
+      // nobody needs the reply, but reading it keeps the interface in step
+      if (!this.simulated) await this.device.receiveFeatureReport(0).catch(() => {});
+    });
+    return this.frameDone;
+  }
+
+  async _unsupported() { throw new Error(`only lighting is supported on the ${this.board.name} so far`); }
+  setSleep() { return this._unsupported(); }
+  setResponse() { return this._unsupported(); }
+  setFnSwitch() { return this._unsupported(); }
+  remap() { return this._unsupported(); }
+  setMacro() { return this._unsupported(); }
+  resetKeys() { return this._unsupported(); }
+  factoryReset() { return this._unsupported(); }
+}
+
+// -- connecting: picks the driver that fits the keyboard ----------------------
+export async function openFirst(devices, opts) {
+  const max = devices.find((d) => d.vendorId === VENDOR_ID && Keyboard.isControl(d));
+  if (max) return Keyboard.open(max, opts);
+  const pro = devices.find(Ak820Pro.isControl);
+  if (!pro) return null;
+  if (!pro.opened) await pro.open();
+  return new Ak820Pro(pro, opts);
+}
+export const requestKeyboard = async (opts) => openFirst(
+  await navigator.hid.requestDevice({ filters: [...Keyboard.filters(), ...Ak820Pro.filters()] }), opts);
+export const reconnectKeyboard = async (opts) =>
+  (hidSupported() ? openFirst(await navigator.hid.getDevices(), opts) : null);
+
 // -- state (localStorage), same shape as ~/.config/openajazz/state.json -------
 const STATE_KEY = "openajazz-state";
 const OLD_STATE_KEY = "ak820ctl-state";  // name before 0.4
@@ -286,7 +479,8 @@ export const control = {
   async lightsOn(kb, st) {
     const l = st.light;
     if (l.mode === DATA.customMode) await kb.setCustomColors(st.colors, l.brightness);
-    else if (l.mode === 22 || l.mode === 23) await kb.setLight(7, l.brightness, l.speed, 0, DATA.rainbow);
+    // host-driven, or saved with another keyboard model
+    else if (fitMode(kb.board, l.mode) !== l.mode) await kb.setLight(kb.board.staticMode, l.brightness, l.speed, 0, DATA.rainbow);
     else await kb.setLight(l.mode, l.brightness, l.speed, l.direction, l.color);
     st.lights_off = false;
   },
@@ -312,6 +506,7 @@ export const control = {
     }
   },
   async restoreKey(kb, st, layer, src) {
+    if (kb.board.lightingOnly) await kb.resetKeys();  // throws, before the saved remaps are touched
     delete st.remaps[`${layer}:${src}`];
     delete st.macros[`${layer}:${src}`];
     await control.replayKeys(kb, st);

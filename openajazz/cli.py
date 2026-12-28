@@ -18,6 +18,7 @@ from rich.table import Table
 from rich.text import Text
 
 from . import __version__, control, keys, state
+from . import device
 from .protocol import DeviceError, Keyboard, find_interfaces, find_other_keyboards
 
 console = Console()
@@ -89,8 +90,8 @@ def emit_json(data):
 
 
 def open_keyboard(args) -> Keyboard:
-    return Keyboard(args.device, dry_run=args.dry_run,
-                    log=packet_logger if (args.verbose or args.dry_run) else None)
+    return device.open_keyboard(args.device, dry_run=args.dry_run,
+                                log=packet_logger if (args.verbose or args.dry_run) else None)
 
 
 class Session:
@@ -116,7 +117,8 @@ def cmd_devices(args):
     found, others = find_interfaces(), find_other_keyboards()
     if args.json:
         emit_json([{"path": i.path, "connection": i.connection, "interface": i.interface,
-                    "control": i.is_control, "supported": True} for i in found] +
+                    "control": i.is_control, "supported": True, "board": i.board.name}
+                   for i in found] +
                   [{"path": i.path, "connection": i.connection, "interface": i.interface,
                     "control": False, "supported": False, "name": i.name,
                     "vendor_id": f"{i.vendor_id:04x}", "product_id": f"{i.product_id:04x}",
@@ -124,17 +126,17 @@ def cmd_devices(args):
                    for i in others])
         return
     if found:
-        table = Table(title="Detected AK820 interfaces", box=box.SIMPLE_HEAVY)
-        for col in ("hidraw", "connection", "usb interface", "role"):
+        table = Table(title="Detected keyboards", box=box.SIMPLE_HEAVY)
+        for col in ("keyboard", "hidraw", "connection", "usb interface", "role"):
             table.add_column(col)
         for i in found:
-            table.add_row(i.path, i.connection, i.interface,
+            table.add_row(i.board.name, i.path, i.connection, i.interface,
                           "[bold green]control[/]" if i.is_control else "[dim]input[/]")
         console.print(table)
     elif others:
         console.print("[red]No supported keyboard found.[/]")
     else:
-        console.print("[red]No AK820 Max Plus found.[/] Is the cable or dongle plugged in?")
+        console.print("[red]No supported keyboard found.[/] Is the cable or dongle plugged in?")
     if not others:
         return
     # Plain lines, not a table: people paste this into issues, so nothing may be cut off.
@@ -180,20 +182,21 @@ def cmd_status(args):
 
 
 def cmd_modes(args):
+    board = keys.MAX_PLUS if args.dry_run else device.connected_board()
     if args.json:
-        emit_json([{"mode": m, "name": n, "slug": keys.SLUG_BY_MODE.get(m),
+        emit_json([{"mode": m, "name": n, "slug": board.slug(m) or None,
                     "brightness": bool(a & keys.ATTR_BRIGHTNESS),
                     "speed": bool(a & keys.ATTR_SPEED),
                     "direction": bool(a & keys.ATTR_DIRECTION),
                     "color": bool(a & keys.ATTR_COLOR)}
-                   for m, (n, a) in keys.LIGHT_MODES.items()])
+                   for m, (n, a) in board.modes.items()])
         return
-    table = Table(title="Lighting effects", box=box.SIMPLE_HEAVY)
+    table = Table(title=f"Lighting effects · {board.name}", box=box.SIMPLE_HEAVY)
     for col in ("#", "slug", "name", "bright", "speed", "dir", "colour"):
         table.add_column(col, justify="left" if col in ("slug", "name") else "center")
     tick = lambda attr, bit: "[green]●[/]" if attr & bit else "[dim]·[/]"
-    for num, (name, attr) in keys.LIGHT_MODES.items():
-        table.add_row(str(num), keys.SLUG_BY_MODE.get(num, ""), name,
+    for num, (name, attr) in board.modes.items():
+        table.add_row(str(num), board.slug(num), name,
                       tick(attr, keys.ATTR_BRIGHTNESS), tick(attr, keys.ATTR_SPEED),
                       tick(attr, keys.ATTR_DIRECTION), tick(attr, keys.ATTR_COLOR))
     console.print(table)
@@ -222,12 +225,12 @@ def cmd_keys(args):
 # -- lighting ---------------------------------------------------------------
 
 def cmd_light(args):
-    mode = keys.effect_mode(args.effect)
-    if mode not in keys.LIGHT_MODES:
-        console.print(f"[yellow]Mode {mode} isn't in the vendor list; sending anyway.[/]")
-    if mode in (keys.MUSIC_MODE, keys.SCREEN_MODE):
-        raise ValueError("music/screen modes are driven by the PC; use `openajazz music`")
     with Session(args) as (kb, st):
+        mode = keys.effect_mode(args.effect, kb.board)
+        if mode in (keys.MUSIC_MODE, keys.SCREEN_MODE):
+            raise ValueError("music/screen modes are driven by the PC; use `openajazz music`")
+        if mode not in kb.board.modes:
+            console.print(f"[yellow]Mode {mode} isn't in the vendor list; sending anyway.[/]")
         prev = st["light"]
         light = {"mode": mode,
                  "brightness": args.brightness or prev["brightness"],
@@ -236,7 +239,7 @@ def cmd_light(args):
                  else prev["direction"],
                  "color": keys.palette_index(args.color) if args.color else prev["color"]}
         control.apply_light(kb, st, light)
-    name = keys.LIGHT_MODES.get(mode, ("?", 0))[0]
+    name = kb.board.modes.get(mode, ("?", 0))[0]
     ok(f"{name}: brightness {light['brightness']}, speed {light['speed']}, "
        f"{'right-to-left' if light['direction'] else 'left-to-right'}, "
        f"{keys.PALETTE[light['color']][0]}")
@@ -448,11 +451,13 @@ def cmd_raw(args):
 
 
 UDEV_RULE = """\
-# openajazz: let the logged-in user open the config interface (USB interface 0)
+# openajazz: let the logged-in user open the config interface
 # of supported AJAZZ keyboards. The typing interfaces stay root-only, so nothing
 # can read keystrokes through this rule.
 #   AK820 Max Plus: wired 1a2c:a036, 2.4G dongle 1a2c:8fff
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1a2c", ATTRS{idProduct}=="a036|8fff", DEVPATH=="*:1.0/*", TAG+="uaccess"
+#   AK820 Pro family: wired 0c45:8009, 0c45:800a (its config interface is number 3)
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="8009|800a", DEVPATH=="*:1.3/*", TAG+="uaccess"
 """
 UDEV_PATH = "/etc/udev/rules.d/70-openajazz.rules"
 

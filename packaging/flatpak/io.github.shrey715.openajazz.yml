@@ -30,6 +30,7 @@ modules:
       - install -Dm755 packaging/flatpak/openajazz-gtk.sh /app/bin/openajazz-gtk
       - install -Dm644 packaging/flatpak/io.github.shrey715.openajazz.desktop -t /app/share/applications
       - install -Dm644 packaging/flatpak/io.github.shrey715.openajazz.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 LICENSE THIRD_PARTY_NOTICES.txt -t /app/share/licenses/io.github.shrey715.openajazz
       - install -Dm644 web/icon.svg /app/share/icons/hicolor/scalable/apps/io.github.shrey715.openajazz.svg
     sources:
       - type: dir

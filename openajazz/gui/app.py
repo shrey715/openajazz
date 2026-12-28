@@ -12,7 +12,8 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from .. import __version__, control, effects, keys, patterns, state  # noqa: E402
-from ..protocol import DeviceError, Keyboard, find_interfaces  # noqa: E402
+from ..device import AnyKeyboard, open_keyboard  # noqa: E402
+from ..protocol import DeviceError, find_interfaces  # noqa: E402
 from .board import KeyboardView  # noqa: E402
 
 APP_ID = "io.github.shrey715.openajazz"
@@ -37,6 +38,7 @@ PAGES = [  # name, title, icon
     ("music", "Music", "audio-x-generic-symbolic"),
     ("settings", "Settings", "emblem-system-symbolic"),
 ]
+KEY_PAGES = ("remap", "macro", "settings")  # not on lighting-only keyboards
 HINTS = {
     "light": "Live preview, approximate", "rgb": "Click or drag to paint",
     "remap": "Click the key you want to change", "macro": "Click the key that should run the macro",
@@ -103,12 +105,12 @@ class Window(Adw.ApplicationWindow):
         super().__init__(application=app, title="openajazz", default_width=1180, default_height=860)
         self.dry_run, self.device_path = dry_run, device
         self.packet_log = (lambda r: print("->", r.rstrip(bytes(1)).hex(" "), flush=True)) if verbose else None
-        self.kb: Keyboard | None = None
+        self.kb: AnyKeyboard | None = None
+        self.board_model = keys.MAX_PLUS
         self.lock = threading.Lock()
         self.st = state.load()
         light = dict(self.st["light"])
-        if light["mode"] in (keys.MUSIC_MODE, keys.SCREEN_MODE):
-            light["mode"] = 7
+        light["mode"] = self.board_model.fit_mode(light["mode"])
         self.light = light
         self.paint = {led: tuple(state.colors_from_json(self.st["colors"]).get(led, (0, 0, 0)))
                       for _, _, led, _, _ in keys.PHYSICAL_KEYS}
@@ -241,20 +243,34 @@ class Window(Adw.ApplicationWindow):
         if self.kb and not self.kb.dry_run:
             self.kb.close()
         try:
-            self.kb = Keyboard(self.device_path, dry_run=self.dry_run, log=self.packet_log)
+            self.kb = open_keyboard(self.device_path, dry_run=self.dry_run, log=self.packet_log)
         except DeviceError as e:
             self.kb = None
             self.set_device_state(None, str(e))
             if not quiet:
                 self.toast(str(e))
             return
+        if self.kb.board is not self.board_model:
+            self.use_board(self.kb.board)
         if self.dry_run:
             self.set_device_state("Demo mode", "Nothing is sent to a keyboard.")
         else:
             kind = next((i.connection for i in find_interfaces() if i.path == self.kb.path), "")
-            self.set_device_state(f"AK820 Max Plus · {kind}" if kind else "AK820 Max Plus",
+            name = self.kb.board.name
+            self.set_device_state(f"{name} · {kind}" if kind else name,
                                   f"Connected on {self.kb.path}")
         self.poll_status()
+
+    def use_board(self, board: keys.Board):
+        """Show the effects and pages this keyboard model has."""
+        self.board_model = board
+        self.light["mode"] = board.fit_mode(self.st["light"]["mode"])
+        self.fill_gallery()
+        self.sync_light_controls()
+        if board.lighting_only and self.stack.get_visible_child_name() in KEY_PAGES:
+            self.stack.set_visible_child_name("light")
+        for name in KEY_PAGES:
+            self.stack.get_page(self.stack.get_child_by_name(name)).set_visible(not board.lighting_only)
 
     def start_demo(self):
         self.dry_run = True
@@ -403,26 +419,8 @@ class Window(Adw.ApplicationWindow):
         self.gallery = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.SINGLE, homogeneous=True,
                                    min_children_per_line=3, max_children_per_line=6,
                                    column_spacing=8, row_spacing=8)
-        self.minis = []
-        for mode, (name, attr) in keys.LIGHT_MODES.items():
-            if mode in (keys.MUSIC_MODE, keys.SCREEN_MODE):
-                continue
-            tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, css_classes=["card", "effect-tile"])
-            mini = KeyboardView(labels=False, glow=False)
-            mini.set_size_request(150, 64)
-            tile.append(mini)
-            label = "Your design" if mode == keys.CUSTOM_MODE else name
-            if mode in effects.REACTIVE:
-                label += "\n<small>reacts to typing</small>"
-            lab = Gtk.Label(label=label, use_markup=True, xalign=0, ellipsize=3, lines=2)
-            tile.append(lab)
-            child = Gtk.FlowBoxChild(child=tile)
-            child.mode = mode
-            self.gallery.append(child)
-            self.minis.append((mode, mini))
-            if mode == self.light["mode"]:
-                self.gallery.select_child(child)
         self.gallery.connect("child-activated", self.on_effect_activated)
+        self.fill_gallery()
         group.add(self.gallery)
         box.append(group)
 
@@ -461,8 +459,30 @@ class Window(Adw.ApplicationWindow):
         self.sync_light_controls()
         return box
 
+    def fill_gallery(self):
+        self.gallery.remove_all()
+        self.minis = []
+        for mode, (name, attr) in self.board_model.modes.items():
+            if mode in (keys.MUSIC_MODE, keys.SCREEN_MODE):
+                continue
+            tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, css_classes=["card", "effect-tile"])
+            mini = KeyboardView(labels=False, glow=False)
+            mini.set_size_request(150, 64)
+            tile.append(mini)
+            label = "Your design" if mode == keys.CUSTOM_MODE else name
+            if mode in effects.REACTIVE:
+                label += "\n<small>reacts to typing</small>"
+            lab = Gtk.Label(label=label, use_markup=True, xalign=0, ellipsize=3, lines=2)
+            tile.append(lab)
+            child = Gtk.FlowBoxChild(child=tile)
+            child.mode = mode
+            self.gallery.append(child)
+            self.minis.append((mode, mini))
+            if mode == self.light["mode"]:
+                self.gallery.select_child(child)
+
     def sync_light_controls(self):
-        attr = keys.LIGHT_MODES[self.light["mode"]][1]
+        attr = keys.ALL_MODES[self.light["mode"]][1]
         custom = self.light["mode"] == keys.CUSTOM_MODE
         self.scales["brightness"].set_sensitive(bool(attr & keys.ATTR_BRIGHTNESS) or custom)
         self.scales["speed"].set_sensitive(bool(attr & keys.ATTR_SPEED))
@@ -500,7 +520,7 @@ class Window(Adw.ApplicationWindow):
     def _apply_light(self):
         self._apply_light_id = 0
         light = dict(self.light)
-        name = keys.LIGHT_MODES[light["mode"]][0]
+        name = keys.ALL_MODES[light["mode"]][0]
         if light["mode"] == keys.CUSTOM_MODE:
             colors = state.colors_from_json(self.st["colors"])
             fn = lambda: control.upload_custom(self.kb, self.st, colors, light["brightness"])
