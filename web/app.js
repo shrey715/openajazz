@@ -24,21 +24,15 @@ const PATTERN_LABELS = {
   "rainbow-diagonal": "Rainbow diagonal", "gradient-horizontal": "Gradient across",
   "gradient-vertical": "Gradient down", "highlight-gaming": "WASD highlight", random: "Random",
 };
-const QUICK_TARGETS = ["esc", "capslock", "lctrl", "backspace", "delete", "volup", "voldown",
-  "mute", "playpause", "next", "prev", "calculator", "mycomputer", "f13"];
-const TABS = {
-  light: ["Lighting", "Pick an effect. Changes apply to the keyboard right away."],
-  rgb: ["Per-key RGB", "Paint keys, fill patterns and save your own designs."],
-  remap: ["Remap", "Click a key on the board, then choose what it should do."],
-  macro: ["Macros", "Click a key, type a key sequence and store it on the keyboard."],
-  music: ["Music sync", "Lights that move with whatever is playing."],
-  settings: ["Settings", "Sleep timer, response time and housekeeping."],
+const TARGET_LABELS = {
+  esc: "Esc", capslock: "Caps Lock", lctrl: "Left Ctrl", backspace: "Backspace", delete: "Delete",
+  volup: "Volume up", voldown: "Volume down", mute: "Mute", playpause: "Play / pause", next: "Next track",
+  prev: "Previous track", calculator: "Calculator", mycomputer: "File manager", f13: "F13",
 };
-const HINTS = {
-  light: "Live preview, approximate", rgb: "Click or drag to paint, ctrl+z to undo",
-  remap: "Click the key you want to change", macro: "Click the key that should run the macro",
-  music: "", settings: "",
-};
+const targetName = (text) => Object.keys(TARGET_LABELS)
+  .find((n) => TARGET_LABELS[n].toLowerCase() === text.trim().toLowerCase()) ?? text;
+const targetLabel = (code) => TARGET_LABELS[codeName(code)] ?? codeName(code);
+const TABS = ["light", "rgb", "remap", "macro", "music", "settings"];
 
 // -- helpers -----------------------------------------------------------------
 const hex = (rgb) => "#" + rgb.map((c) => c.toString(16).padStart(2, "0")).join("");
@@ -72,10 +66,12 @@ function log(line) {
   pre.scrollTop = pre.scrollHeight;
 }
 
-function confirmDialog(title, text) {
+function confirmDialog(title, text, action) {
   const dlg = $("#confirm");
   $("#confirm-title").textContent = title;
   $("#confirm-text").textContent = text;
+  $("#confirm-yes").textContent = action;
+  dlg.returnValue = "";  // it keeps the last answer, and Escape doesn't clear it
   dlg.showModal();
   return new Promise((r) => dlg.addEventListener("close", () => r(dlg.returnValue === "yes"), { once: true }));
 }
@@ -92,7 +88,7 @@ function run(label, fn, { after, quiet = false } = {}) {
     try {
       await fn();
       saveState(st);
-      setSync(kb.simulated ? "Demo, nothing sent" : "Saved", "ok");
+      setSync(kb.simulated ? "Demo, nothing is sent" : "Saved", "ok");
       if (!quiet) toast(label);
       after?.();
     } catch (e) {
@@ -141,6 +137,9 @@ function rr(ctx, x, y, w, h, r) {
   ctx.roundRect(x, y, w, h, r);
 }
 
+// picked and selected keys get a light outline, keys that already have a remap or macro a dim one
+const MARKS = { picked: "#ebe8e2", selected: "#ebe8e2", remapped: "#8d8b87", macro: "#8d8b87" };
+
 function drawBoard(canvas, colors, { marks = {}, labels = 0.85, glow = true, plate = true } = {}) {
   const ctx = canvas.getContext("2d");
   const dpr = window.devicePixelRatio || 1;
@@ -152,15 +151,9 @@ function drawBoard(canvas, colors, { marks = {}, labels = 0.85, glow = true, pla
   ctx.clearRect(0, 0, W, H);
 
   if (plate) {  // case + plate
-    const g = ctx.createLinearGradient(0, oy + VIEW.y * s, 0, oy + (VIEW.y + VIEW.h) * s);
-    g.addColorStop(0, "#1a1c24");
-    g.addColorStop(1, "#0e0f14");
-    ctx.fillStyle = g;
+    ctx.fillStyle = "#111112";
     rr(ctx, ox + (VIEW.x + 2) * s, oy + (VIEW.y + 2) * s, (VIEW.w - 4) * s, (VIEW.h - 4) * s, 14 * s);
     ctx.fill();
-    ctx.strokeStyle = "rgba(255,255,255,0.07)";
-    ctx.lineWidth = 1.2 * s;
-    ctx.stroke();
   }
 
   const lit = [];
@@ -187,15 +180,12 @@ function drawBoard(canvas, colors, { marks = {}, labels = 0.85, glow = true, pla
     const [x, y, w, h] = k.rect;
     const px = ox + x * s, py = oy + y * s, pw = (w - 3) * s, ph = (h - 3) * s;
     // skirt
-    ctx.fillStyle = "#14161d";
+    ctx.fillStyle = "#1d1d1e";
     rr(ctx, px, py, pw, ph, 5 * s);
     ctx.fill();
     // top face
     const tx = px + 2.6 * s, ty = py + 1.8 * s, tw = pw - 5.2 * s, th = ph - 6 * s;
-    const g = ctx.createLinearGradient(0, ty, 0, ty + th);
-    g.addColorStop(0, "#30343f");
-    g.addColorStop(1, "#23262f");
-    ctx.fillStyle = g;
+    ctx.fillStyle = "#39393b";
     rr(ctx, tx, ty, tw, th, 4 * s);
     ctx.fill();
     if (v > 0.02) {  // light shining through the cap
@@ -205,7 +195,7 @@ function drawBoard(canvas, colors, { marks = {}, labels = 0.85, glow = true, pla
     const mark = marks[k.led];
     if (mark) {
       ctx.lineWidth = 2.2 * s;
-      ctx.strokeStyle = { picked: "#34d399", selected: "#fbbf24", remapped: "#a78bfa", macro: "#38bdf8" }[mark];
+      ctx.strokeStyle = MARKS[mark];
       rr(ctx, px - 1.2 * s, py - 1.2 * s, pw + 2.4 * s, ph + 2.4 * s, 6 * s);
       ctx.stroke();
     }
@@ -213,7 +203,10 @@ function drawBoard(canvas, colors, { marks = {}, labels = 0.85, glow = true, pla
       const lum = (rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114) / 255;
       ctx.globalAlpha = labels;
       ctx.fillStyle = v > 0.02 && lum > 0.55 ? "rgba(10,10,14,0.85)" : "rgba(240,242,248,0.92)";
-      ctx.font = `600 ${Math.max(8, (k.label.length > 3 ? 7.6 : 9.4) * s)}px Inter, system-ui, sans-serif`;
+      const size = 10.5 * s, font = (px) => `600 ${px}px Barlow, system-ui, sans-serif`;
+      ctx.font = font(size);
+      const wide = ctx.measureText(k.label).width / (tw * 0.84);
+      if (wide > 1) ctx.font = font(size / wide);
       if (ARROW_WORDS[k.label]) drawArrowLegend(ctx, k.label, tx + tw / 2, ty + th / 2, 4.2 * s);
       else ctx.fillText(k.label, tx + tw / 2, ty + th / 2 + 0.4 * s);
       ctx.globalAlpha = 1;
@@ -292,7 +285,7 @@ function stageContent(t) {
       return [st.lights_off && activeTab === "settings" ? {} : previewFrame(light, t, st.colors, userPresses), { labels: 0.55 }];
   }
 }
-const dimmed = () => Object.fromEntries(DATA.keys.map((k) => [k.led, [26, 28, 36]]));
+const dimmed = () => ({});
 
 // -- connection ----------------------------------------------------------------
 const TAB_NEEDS = { rgb: "per-key", remap: "keys", macro: "keys", music: "live" };
@@ -304,12 +297,8 @@ function useBoard(next) {
   light.mode = fitMode(board, st.light.mode);
   fillGallery();
   syncLight();
-  $$(".nav button, .bottom-nav button").forEach((b) =>
-    b.classList.toggle("hidden", !tabAvailable(b.dataset.tab)));
-  const keysToo = board.can.includes("keys");
-  $$(".keys-only").forEach((el) => el.classList.toggle("hidden", keysToo === false));
-  $("#lighting-only").classList.toggle("hidden", keysToo);
-  $("#lighting-only-name").textContent = board.name;
+  $$(".nav button").forEach((b) => b.classList.toggle("hidden", !tabAvailable(b.dataset.tab)));
+  $("#keyboard-settings").classList.toggle("hidden", !board.can.includes("keys"));
   $("#live-rgb").disabled = !board.can.includes("live");
   if (!tabAvailable(activeTab)) showTab("light");
 }
@@ -318,32 +307,33 @@ async function attach(next) {
   if (kb && kb !== next) await kb.close();
   kb = next;
   if (kb.board !== board) useBoard(kb.board);
-  $("#status").className = "status " + (kb.simulated ? "sim" : "on");
-  $("#device-name").textContent = kb.simulated ? "Demo mode" : kb.name;
-  $("#connect span").textContent = kb.simulated ? "Connect" : "Change";
-  $("#welcome").classList.add("hidden");
+  $("#device-name").textContent = kb.simulated ? "Connect keyboard" : kb.name;
+  showConnected(true);
   setSync(kb.simulated ? "Demo, nothing is sent" : "", "");
   pollStatus();
 }
 
+function showConnected(on) {
+  $("#welcome").classList.toggle("hidden", on);
+  for (const id of ["connect", "lights"]) $("#" + id).classList.toggle("hidden", !on);
+}
+
 function detach(msg) {
   kb = null;
-  $("#status").className = "status";
-  $("#device-name").textContent = "Not connected";
   $("#battery").classList.add("hidden");
-  $("#connect span").textContent = "Connect";
-  $("#welcome").classList.remove("hidden");
+  setSync("");
+  showConnected(false);
   if (msg) toast(msg, "warn");
 }
 
 async function connect() {
-  if (!hidSupported()) { toast("This browser can't reach USB devices. Use Chrome, Edge or Opera on a computer.", "error"); return; }
+  if (!hidSupported()) { toast("This browser can't reach USB keyboards. Use Chrome, Edge or Opera on a computer.", "error"); return; }
   try {
     const k = await requestKeyboard({ log });
     if (k) attach(k);
   } catch (e) {
     toast(e.name === "NotAllowedError" || e.name === "SecurityError" || e.name === "InvalidStateError"
-      ? "Couldn't open the keyboard. On Linux, add the udev rule once (see About in Settings)."
+      ? "Couldn't open the keyboard. Close other apps that use it. On Linux, set up the permission in Settings first."
       : e.message, "error");
   }
 }
@@ -373,20 +363,20 @@ async function pollStatus() {
       if (!s.online) setSync("Keyboard asleep or off");
     }
   } catch {
-    if (!kb.simulated) detach("Lost the keyboard.");
+    if (!kb.simulated) detach("The keyboard stopped responding.");
   }
 }
 setInterval(pollStatus, 5000);
 
 if (hidSupported()) {
-  navigator.hid.addEventListener("disconnect", (e) => { if (kb?.device === e.device) detach("Keyboard disconnected."); });
+  navigator.hid.addEventListener("disconnect", (e) => { if (kb?.device === e.device) detach("Keyboard unplugged."); });
   reconnectKeyboard({ log }).then((k) => (k ? attach(k) : detach())).catch(() => detach());
   if (/Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent))
-    $("#welcome-note").textContent = "Linux: add the udev rule once so the browser may open the keyboard (see About in Settings).";
+    $("#welcome-linux").classList.remove("hidden");
 } else {
   detach();
-  $("#welcome-note").innerHTML = "This browser can't talk to USB keyboards (no WebHID). Use <b>Chrome, Edge or Opera on a computer</b>. Phones, Safari and Firefox aren't supported yet, but the demo works anywhere.";
-  $("#welcome-connect").disabled = true;
+  $("#welcome-text").textContent = "To connect a keyboard, open this page in Chrome, Edge or Opera on a computer.";
+  $("#welcome-connect").classList.add("hidden");
 }
 
 // lights on/off
@@ -399,28 +389,30 @@ $("#lights").addEventListener("click", toggleLights);
 
 // -- tabs ----------------------------------------------------------------------
 let activeTab = "light";
-$(".bottom-nav").innerHTML = $(".nav").innerHTML;
-function updateHint() {
-  let hint = HINTS[activeTab];
-  if (activeTab === "light") {
-    if (REACTIVE.has(light.mode)) hint = "This effect reacts to typing. Click keys to try it.";
-    else if (light.mode === DATA.customMode) hint = "Your per-key design. Edit it in Per-key.";
-  }
-  $("#stage-hint").textContent = hint;
-  $(".stage").classList.toggle("interactive", ["rgb", "remap", "macro"].includes(activeTab)
-    || (activeTab === "light" && REACTIVE.has(light.mode)));
+function updateStage() {
+  const reactive = activeTab === "light" && REACTIVE.has(light.mode);
+  stage.classList.toggle("clickable", reactive || activeTab === "remap" || activeTab === "macro");
+  stage.classList.toggle("painting", activeTab === "rgb");
 }
 
 function showTab(name) {
   activeTab = name;
-  $$(".nav button, .bottom-nav button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
-  $$(".panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${name}`));
-  $("#page-title").textContent = TABS[name][0];
-  $("#page-sub").textContent = TABS[name][1];
-  updateHint();
-  history.replaceState(null, "", name === "light" ? location.pathname : `#${name}`);
+  $$(".nav button").forEach((b) => {
+    b.classList.toggle("active", b.dataset.tab === name);
+    b.setAttribute("aria-current", b.dataset.tab === name ? "page" : "false");
+  });
+  $$("[data-panel]").forEach((p) => p.classList.toggle("active", p.dataset.panel === name));
+  $(".bench").classList.toggle("hidden", name === "settings");
+  if (name === "music") drawBars(music.running ? music.analyzer.levels : new Array(BANDS).fill(0));
+  updateStage();
+  history.replaceState(null, "", name === "light" ? location.pathname + location.search : `#${name}`);
 }
-$$(".nav button, .bottom-nav button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+$$(".nav button").forEach((b) => b.addEventListener("click", () => { showTab(b.dataset.tab); scrollTo(0, 0); }));
+$("#welcome-linux").addEventListener("click", (e) => {
+  e.preventDefault();
+  showTab("settings");
+  $("#linux").scrollIntoView();
+});
 
 // -- lighting --------------------------------------------------------------------
 const light = { ...st.light };
@@ -437,11 +429,11 @@ function addEffect(m) {
   b.className = "effect";
   b.dataset.mode = m.mode;
   const label = m.mode === DATA.customMode ? "Your design" : m.name;
-  b.innerHTML = `<canvas></canvas><span>${label}</span>${REACTIVE.has(m.mode) ? '<em class="tag">reacts to typing</em>' : ""}`;
+  b.innerHTML = `<canvas></canvas><span>${label}</span>`;
   b.title = m.name;
   b.addEventListener("click", () => {
     if (m.mode === DATA.customMode && !Object.values(st.colors).some((c) => Math.max(...c) > 0)) {
-      toast("No design yet. Paint one here, then press Upload design.", "warn");
+      toast("Paint a design first, then save it to the keyboard.", "warn");
       showTab("rgb");
       return;
     }
@@ -467,7 +459,15 @@ function syncLight() {
   const m = board.modes.find((x) => x.mode === light.mode);
   const A = DATA.attr;
   $$(".effect").forEach((b) => b.classList.toggle("active", Number(b.dataset.mode) === light.mode));
-  $("#effect-name").textContent = m.name;
+  $("#effect-name").textContent = m.mode === DATA.customMode ? "Your design" : m.name;
+  $("#effect-note").textContent = REACTIVE.has(m.mode) ? "Reacts to typing. Click keys to try it."
+    : m.mode === DATA.customMode ? "Change it under Per-key." : "";
+  const vertical = m.mode === DATA.pro.base + DATA.webBoards.scrolling;
+  ["Right", "Left"].forEach((name, i) => {
+    const b = $$("#direction button")[i];
+    b.lastChild.textContent = vertical ? ["Down", "Up"][i] : name;
+    b.querySelector("use").setAttribute("href", `#i-arrow-${(vertical ? ["down", "up"] : ["right", "left"])[i]}`);
+  });
   for (const id of ["brightness", "speed"]) {
     const el = $("#" + id);
     el.value = light[id];
@@ -479,7 +479,7 @@ function syncLight() {
   $$("#palette .swatch").forEach((b) => b.classList.toggle("active", Number(b.dataset.i) === light.color));
   $("#palette").style.opacity = m.attr & A.color ? 1 : 0.3;
   $("#palette").style.pointerEvents = m.attr & A.color ? "" : "none";
-  updateHint();
+  updateStage();
 }
 
 const applyLightSoon = debounce(() => {
@@ -513,12 +513,16 @@ function paintKey(key, drag) {
   } else if (tool === "select") {
     if (drag) selected.add(key.led);
     else selected.has(key.led) ? selected.delete(key.led) : selected.add(key.led);
-    $("#sel-count").textContent = selected.size ? `${selected.size} selected` : "";
+    showSelection();
   }
+}
+function showSelection() {
+  $("#sel-count").textContent = selected.size ? `on ${selected.size} selected key${selected.size > 1 ? "s" : ""}` : "";
+  $("#clear-sel").classList.toggle("hidden", !selected.size);
 }
 
 function dirty(on = true) {
-  $("#dirty").textContent = on ? "Not uploaded yet" : "";
+  $("#dirty").textContent = on ? "Not on the keyboard yet" : "";
   if (on && liveRgb && kb) kb.sendFrame(paint).catch(() => {});
 }
 function snapshot() {
@@ -560,7 +564,7 @@ for (const key of Object.keys(DATA.patterns)) {
   });
   $("#patterns").append(b);
 }
-$("#clear-sel").addEventListener("click", () => { selected.clear(); $("#sel-count").textContent = ""; });
+$("#clear-sel").addEventListener("click", () => { selected.clear(); showSelection(); });
 
 // presets
 const PRESETS = "openajazz-presets";
@@ -573,27 +577,26 @@ function refreshPresets() {
   const box = $("#preset-list");
   box.innerHTML = "";
   const all = presets();
-  if (!Object.keys(all).length) box.innerHTML = '<span class="muted small">No saved designs yet.</span>';
   for (const [name, colors] of Object.entries(all).sort()) {
     const vals = Object.values(colors).filter((c) => Math.max(...c) > 20);
     const pick = (i) => (vals.length ? `rgb(${vals[Math.floor(i * (vals.length - 1))]})` : "#222");
     const chip = document.createElement("span");
-    chip.className = "preset";
-    chip.innerHTML = `<i style="background:linear-gradient(135deg, ${pick(0)}, ${pick(0.5)}, ${pick(1)})"></i><span></span><button title="Delete">${icon("x", "xs")}</button>`;
+    chip.className = "chip preset";
+    chip.innerHTML = `<i style="background:${pick(0.5)}"></i><span></span><button title="Delete" aria-label="Delete">${icon("x", "xs")}</button>`;
     chip.querySelector("span").textContent = name;
     chip.addEventListener("click", (e) => {
       if (e.target.closest("button")) {
         const a = presets(); delete a[name]; savePresets(a); refreshPresets(); return;
       }
       snapshot(); Object.assign(paint, colors); dirty();
-      toast(`Loaded '${name}'. Upload to store it.`);
     });
     box.append(chip);
   }
 }
-$("#save-preset").addEventListener("click", () => {
+$("#preset-form").addEventListener("submit", (e) => {
+  e.preventDefault();
   const name = $("#preset-name").value.trim();
-  if (!name) { toast("Give the design a name.", "warn"); return; }
+  if (!name) { $("#preset-name").focus(); return; }
   const all = presets(); all[name] = { ...paint }; savePresets(all);
   $("#preset-name").value = "";
   refreshPresets();
@@ -611,18 +614,18 @@ $("#import").addEventListener("change", async (e) => {
     snapshot();
     for (const [led, rgb] of Object.entries(data)) if (led in paint) paint[led] = rgb;
     dirty();
-  } catch { toast("That file isn't an AK820 design export.", "error"); }
+  } catch { toast("That file isn't an openajazz design.", "error"); }
 });
 
 $("#live-rgb").addEventListener("change", (e) => {
-  if (!kb) { e.target.checked = false; toast("Connect first.", "warn"); return; }
+  if (!kb) { e.target.checked = false; toast("Connect the keyboard first.", "warn"); return; }
   liveRgb = e.target.checked;
   if (liveRgb) run("Live preview on", async () => { await kb.enterLiveMode(); await kb.sendFrame(paint); });
   else run("Live preview off", () => (st.lights_off ? kb.lightsOff() : control.lightsOn(kb, st)));
 });
 $("#upload").addEventListener("click", () => {
   const colors = { ...paint };
-  run("Design stored on the keyboard", () => control.uploadCustom(kb, st, colors, light.brightness), {
+  run("Design saved to the keyboard", () => control.uploadCustom(kb, st, colors, light.brightness), {
     after: () => {
       dirty(false); showLights();
       light.mode = DATA.customMode; syncLight();
@@ -633,13 +636,13 @@ $("#upload").addEventListener("click", () => {
 
 // -- remap ----------------------------------------------------------------------
 let remapSrc = null;
-for (const n of Object.keys(DATA.hid)) $("#targets").append(new Option(`key: ${n}`, n));
-for (const n of Object.keys(DATA.media)) $("#targets").append(new Option(`media: ${n}`, n));
-for (const n of QUICK_TARGETS) {
+for (const n of [...Object.keys(DATA.hid), ...Object.keys(DATA.media)]) $("#targets").append(new Option("", TARGET_LABELS[n] ?? n));
+for (const n of Object.keys(TARGET_LABELS)) {
   const b = document.createElement("button");
   b.className = "chip";
-  b.textContent = n;
-  b.addEventListener("click", () => { $("#remap-target").value = n; });
+  b.type = "button";
+  b.textContent = TARGET_LABELS[n];
+  b.addEventListener("click", () => { $("#remap-target").value = TARGET_LABELS[n]; });
   $("#quick-targets").append(b);
 }
 const remapLayer = () => ($("#remap-fn").checked ? 1 : 0);
@@ -655,7 +658,7 @@ function remapMarks() {
 
 function row(capText, what, btnText, onClick, whatIcon = null) {
   const li = document.createElement("li");
-  li.innerHTML = `<span class="keycap small"></span><span class="what">${whatIcon ? icon(whatIcon, "xs") : ""}<span></span></span><button class="btn ghost sm"></button>`;
+  li.innerHTML = `<span class="keycap"></span><span class="what">${whatIcon ? icon(whatIcon, "xs") : ""}<span></span></span><button class="btn small"></button>`;
   li.children[0].textContent = capText;
   li.children[1].lastChild.textContent = what;
   li.children[2].textContent = btnText;
@@ -667,34 +670,35 @@ function refreshRemaps() {
   const ul = $("#remap-list");
   ul.innerHTML = "";
   const entries = Object.entries(st.remaps);
-  if (!entries.length) ul.innerHTML = '<li class="empty">Nothing remapped. Click a key on the board.</li>';
+  if (!entries.length) ul.innerHTML = '<li class="empty">None yet</li>';
   for (const [key, dst] of entries) {
     const [lay, src] = key.split(":").map(Number);
-    ul.append(row(keyLabel(lay, src), codeName(dst), "Restore",
+    ul.append(row(keyLabel(lay, src), targetLabel(dst), "Restore",
       () => run(`${keyLabel(lay, src)} restored`, () => control.restoreKey(kb, st, lay, src), { after: keysChanged }),
       "arrow-right"));
   }
   const cap = $("#remap-cap");
-  cap.textContent = remapSrc == null ? "?" : keyLabel(remapLayer(), remapSrc);
-  cap.classList.toggle("empty", remapSrc == null);
+  cap.textContent = remapSrc == null ? "" : keyLabel(remapLayer(), remapSrc);
+  cap.classList.toggle("hidden", remapSrc == null);
+  $("#remap-none").classList.toggle("hidden", remapSrc != null);
   const cur = remapSrc == null ? null : st.remaps[`${remapLayer()}:${remapSrc}`];
-  $("#remap-target").placeholder = cur != null ? `currently ${codeName(cur)}` : "search a function: esc, volup, f13…";
+  $("#remap-target").placeholder = cur != null ? `Now: ${targetLabel(cur)}` : "Key or media function";
 }
 $("#remap-fn").addEventListener("change", refreshRemaps);
 $("#apply-remap").addEventListener("click", () => {
-  if (remapSrc == null) { toast("Click a key on the board first.", "warn"); return; }
+  if (remapSrc == null) { toast("Click a key on the keyboard first.", "warn"); return; }
   let dst;
-  try { dst = targetCode($("#remap-target").value); } catch (e) { toast(e.message, "error"); return; }
+  try { dst = targetCode(targetName($("#remap-target").value)); } catch (e) { toast(e.message, "error"); return; }
   const layer = remapLayer(), src = remapSrc;
-  run(`${keyLabel(layer, src)} now does ${codeName(dst)}`, () => control.remap(kb, st, layer, src, dst), { after: keysChanged });
+  run(`${keyLabel(layer, src)} is now ${targetLabel(dst)}`, () => control.remap(kb, st, layer, src, dst), { after: keysChanged });
 });
 $("#restore-key").addEventListener("click", () => {
-  if (remapSrc == null) { toast("Click a key on the board first.", "warn"); return; }
+  if (remapSrc == null) { toast("Click a key on the keyboard first.", "warn"); return; }
   const layer = remapLayer(), src = remapSrc;
   run(`${keyLabel(layer, src)} restored`, () => control.restoreKey(kb, st, layer, src), { after: keysChanged });
 });
 $("#reset-keys").addEventListener("click", async () => {
-  if (await confirmDialog("Reset all keys?", "Every remap and macro goes back to the default."))
+  if (await confirmDialog("Reset all keys?", "This removes every remap and macro from the keyboard.", "Reset all keys"))
     run("All keys reset", () => control.resetKeys(kb, st), { after: keysChanged });
 });
 function keysChanged() { refreshRemaps(); refreshMacros(); }
@@ -721,15 +725,16 @@ function refreshMacros() {
   const ul = $("#macro-list");
   ul.innerHTML = "";
   const entries = Object.entries(st.macros);
-  if (!entries.length) ul.innerHTML = '<li class="empty">No macros yet.</li>';
+  if (!entries.length) ul.innerHTML = '<li class="empty">None yet</li>';
   for (const [key, m] of entries) {
     const [lay, src] = key.split(":").map(Number);
-    ul.append(row(keyLabel(lay, src), `${m.events}${m.repeat > 1 ? `  (repeat ${m.repeat})` : ""}`, "Remove",
+    ul.append(row(keyLabel(lay, src), `${m.events}${m.repeat > 1 ? `, ${m.repeat} times` : ""}`, "Remove",
       () => run(`Macro on ${keyLabel(lay, src)} removed`, () => control.restoreKey(kb, st, lay, src), { after: keysChanged })));
   }
   const cap = $("#macro-cap");
-  cap.textContent = macroSrc == null ? "?" : keyLabel(macroLayer(), macroSrc);
-  cap.classList.toggle("empty", macroSrc == null);
+  cap.textContent = macroSrc == null ? "" : keyLabel(macroLayer(), macroSrc);
+  cap.classList.toggle("hidden", macroSrc == null);
+  $("#macro-none").classList.toggle("hidden", macroSrc != null);
 }
 $("#macro-fn").addEventListener("change", refreshMacros);
 
@@ -744,11 +749,11 @@ function previewMacro() {
       ev.lastChild.textContent = codeName(code);
       const gap = document.createElement("span");
       gap.className = "ev-gap";
-      gap.textContent = `${delay}ms`;
+      gap.textContent = `${delay} ms`;
       box.append(ev, gap);
     }
   } catch (e) {
-    box.innerHTML = `<span class="muted small"></span>`;
+    box.innerHTML = `<span class="note"></span>`;
     box.firstChild.textContent = e.message;
   }
 }
@@ -758,10 +763,10 @@ $("#apply-macro").addEventListener("click", () => {
   const repeat = Math.min(255, Math.max(1, Number($("#macro-repeat").value) || 1));
   let events;
   try { events = parseMacroEvents(raw); } catch (e) { toast(e.message, "error"); return; }
-  if (macroSrc == null) { toast("Click a key on the board first.", "warn"); return; }
+  if (macroSrc == null) { toast("Click a key on the keyboard first.", "warn"); return; }
   if (!events.length) { toast("Type at least one key, e.g. +lctrl c -lctrl", "warn"); return; }
   const layer = macroLayer(), src = macroSrc;
-  run(`Macro on ${keyLabel(layer, src)} stored`, () => control.setMacro(kb, st, layer, src, raw, repeat), { after: keysChanged });
+  run(`Macro saved on ${keyLabel(layer, src)}`, () => control.setMacro(kb, st, layer, src, raw, repeat), { after: keysChanged });
 });
 
 // -- music -----------------------------------------------------------------------
@@ -769,7 +774,13 @@ const music = { running: false };
 // Worker-driven clock: main-thread timers stall when the tab is in the background.
 const ticker = new Worker("ticker.js");
 ticker.onmessage = () => music.running && musicTick();
-seg("music-source", () => {});
+const MUSIC_NOTES = { display: "In the share window, pick a tab and turn on its audio.", mic: "" };
+const musicNote = () => {
+  $("#music-note").textContent = music.running ? "Keep this page open. Closing it stops the lights."
+    : MUSIC_NOTES[segValue("music-source")];
+};
+seg("music-source", musicNote);
+musicNote();
 seg("music-style", (v) => { if (music.renderer) music.renderer.style = v; });
 let musicRgb = [255, 92, 138];
 const musicColour = () => (segValue("music-color") === "single" ? musicRgb : null);
@@ -805,7 +816,7 @@ async function startMusic() {
       : await navigator.mediaDevices.getDisplayMedia({ audio: true, video: true });
     if (!stream.getAudioTracks().length) {
       stream.getTracks().forEach((t) => t.stop());
-      toast("That share has no audio. Turn on 'Share tab audio' in the picker.", "error");
+      toast("No audio was shared. Pick a tab and turn on its audio.", "error");
       return;
     }
     music.stream = stream;
@@ -821,8 +832,7 @@ async function startMusic() {
     stream.getTracks().forEach((t) => t.addEventListener("ended", stopMusic));
     ticker.postMessage(1000 / 30);
     $("#music-toggle span").textContent = "Stop";
-    $("#music-toggle").classList.replace("primary", "danger");
-    $("#music-state").textContent = kb ? "running" : "running, screen only";
+    musicNote();
   } catch (e) {
     if (e.name !== "NotAllowedError") toast(`Music sync: ${e.message}`, "error");
   }
@@ -846,11 +856,9 @@ function drawBars(levels) {
   const w = c.width / BANDS;
   levels.forEach((lv, i) => {
     const h = Math.max(2 * dpr, c.height * lv);
-    const g = ctx.createLinearGradient(0, c.height, 0, c.height - h);
-    g.addColorStop(0, "#ff7a3d"); g.addColorStop(0.5, "#ff3d77"); g.addColorStop(1, "#8b5cf6");
-    ctx.fillStyle = g;
+    ctx.fillStyle = "#ebe8e2";
     ctx.beginPath();
-    ctx.roundRect(i * w + w * 0.18, c.height - h, w * 0.64, h, 4 * dpr);
+    ctx.roundRect(i * w + w * 0.18, c.height - h, w * 0.64, h, 2 * dpr);
     ctx.fill();
   });
 }
@@ -863,8 +871,7 @@ function stopMusic() {
   music.ctx?.close();
   musicFrame = {};
   $("#music-toggle span").textContent = "Start";
-  $("#music-toggle").classList.replace("danger", "primary");
-  $("#music-state").textContent = "stopped";
+  musicNote();
   drawBars(new Array(BANDS).fill(0));
   if (kb && !st.lights_off) run("Lighting restored", () => control.lightsOn(kb, st), { quiet: true });
 }
@@ -888,13 +895,13 @@ seg("sleep", applySettings);
 seg("response", applySettings);
 $("#fn-switch").addEventListener("change", applySettings);
 $("#factory").addEventListener("click", async () => {
-  if (await confirmDialog("Restore factory settings?", "Everything stored on the keyboard gets erased."))
-    run("Factory reset done", () => control.factoryReset(kb, st), { after: () => { keysChanged(); showLights(); } });
+  if (await confirmDialog("Restore factory settings?", "This erases everything stored on the keyboard.", "Restore"))
+    run("Factory settings restored", () => control.factoryReset(kb, st), { after: () => { keysChanged(); showLights(); } });
 });
-$("#udev-cmd").addEventListener("click", (e) => {
-  navigator.clipboard?.writeText(e.target.textContent).then(() => toast("Copied"));
-});
-$("#version").textContent = `v${DATA.version}`;
+for (const [button, source] of [["copy-udev", "udev-cmd"], ["copy-log", "log"]])
+  $("#" + button).addEventListener("click", () =>
+    navigator.clipboard?.writeText($("#" + source).textContent).then(() => toast("Copied")));
+$("#version").textContent = DATA.version;
 
 // -- shortcuts & render loop -----------------------------------------------------
 document.addEventListener("keydown", (e) => {
@@ -904,7 +911,7 @@ document.addEventListener("keydown", (e) => {
   else if (mod && (e.key.toLowerCase() === "y" || (e.shiftKey && e.key.toLowerCase() === "z"))) { e.preventDefault(); redo(); }
   else if (!mod && e.key === "o") toggleLights();
   else if (!mod && /^[1-6]$/.test(e.key)) {
-    const tab = Object.keys(TABS)[e.key - 1];
+    const tab = TABS[e.key - 1];
     if (tabAvailable(tab)) showTab(tab);
   }
 });
@@ -930,7 +937,8 @@ syncLight();
 refreshPresets();
 keysChanged();
 showLights();
-showTab($(`#tab-${location.hash.slice(1)}`) ? location.hash.slice(1) : "light");
+showTab(TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "light");
+document.fonts?.load("600 12px Barlow").catch(() => {});  // the keyboard's legends are drawn on a canvas
 drawBars(new Array(BANDS).fill(0));
 requestAnimationFrame(loop);
 

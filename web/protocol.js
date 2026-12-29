@@ -2,7 +2,7 @@
 import { DATA } from "./data.js";
 
 export const VENDOR_ID = 0x1a2c;
-export const PRODUCTS = { 0xa036: "USB (wired)", 0x8fff: "2.4G dongle" };
+export const PRODUCTS = { 0xa036: "AK820 Max Plus, USB", 0x8fff: "AK820 Max Plus, 2.4G" };
 const MAGIC = [0xaa, 0x55, 0xcc, 0x33];
 const LEN = 64, CHUNK = 54, LED_SLOTS = 108;
 const CMD = {
@@ -627,7 +627,7 @@ export async function requestKeyboard(opts) {
   if (devices.length && !kb) {
     opts.log("Unsupported keyboard. Please copy these lines into an issue:");
     describeDevices(devices).forEach((l) => opts.log(l));
-    throw new Error("This keyboard isn't supported yet. Its details are under Settings, Packet log: please add them to a GitHub issue.");
+    throw new Error("This keyboard isn't supported yet. Copy the packet log in Settings into a GitHub issue to get it added.");
   }
   return kb;
 }

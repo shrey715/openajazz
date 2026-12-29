@@ -4,15 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>openajazz</title>
-  <meta name="description" content="Unofficial browser control panel for AJAZZ keyboards (AK820 Max Plus): lighting effects, per-key RGB, remaps, macros and music sync. No install.">
-  <meta name="theme-color" content="#0b0c10">
+  <meta name="description" content="Set lighting, per-key colours, remaps, macros and music sync on AJAZZ keyboards from your browser. Unofficial, nothing to install.">
+  <meta name="theme-color" content="#1c1c1d">
   <meta property="og:title" content="openajazz">
   <meta property="og:description" content="Control your AJAZZ keyboard from the browser. Unofficial.">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
   <script type="module" src="app.js"></script>
 </head>
@@ -43,304 +43,243 @@
     <symbol id="i-github" viewBox="0 0 24 24"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.9a3.4 3.4 0 0 0-.9-2.6c3.1-.3 6.4-1.5 6.4-7A5.4 5.4 0 0 0 20 4.8 5 5 0 0 0 19.9 1S18.7.7 16 2.5a13.4 13.4 0 0 0-7 0C6.3.7 5.1 1 5.1 1A5 5 0 0 0 5 4.8a5.4 5.4 0 0 0-1.5 3.7c0 5.4 3.3 6.6 6.4 7a3.4 3.4 0 0 0-.9 2.6V22"/></symbol>
   </svg>
 
-  <div class="app">
-    <aside class="sidebar">
-      <a class="brand" href="./">
-        <img src="icon.svg" alt="" width="30" height="30">
-        <span><strong>openajazz</strong><small>AJAZZ keyboard control</small></span>
-      </a>
-      <nav class="nav" role="tablist">
-        <button data-tab="light" class="active"><svg class="i"><use href="#i-sun"/></svg><span>Lighting</span></button>
-        <button data-tab="rgb"><svg class="i"><use href="#i-palette"/></svg><span>Per-key</span></button>
-        <button data-tab="remap"><svg class="i"><use href="#i-keys"/></svg><span>Remap</span></button>
-        <button data-tab="macro"><svg class="i"><use href="#i-macro"/></svg><span>Macros</span></button>
-        <button data-tab="music"><svg class="i"><use href="#i-music"/></svg><span>Music</span></button>
-        <button data-tab="settings"><svg class="i"><use href="#i-gear"/></svg><span>Settings</span></button>
-      </nav>
-      <div class="sidebar-foot">
-        <a href="https://github.com/shrey715/openajazz" target="_blank" rel="noopener"><svg class="i"><use href="#i-github"/></svg>source</a>
-        <span id="version" class="muted"></span>
-      </div>
-    </aside>
+  <header class="topbar">
+    <h1 class="brand"><img src="icon.svg" alt="" width="26" height="26">openajazz</h1>
+    <nav class="nav" aria-label="Sections">
+      <button data-tab="light"><svg class="i"><use href="#i-sun"/></svg><span>Lighting</span></button>
+      <button data-tab="rgb"><svg class="i"><use href="#i-palette"/></svg><span>Per-key</span></button>
+      <button data-tab="remap"><svg class="i"><use href="#i-keys"/></svg><span>Remap</span></button>
+      <button data-tab="macro"><svg class="i"><use href="#i-macro"/></svg><span>Macros</span></button>
+      <button data-tab="music"><svg class="i"><use href="#i-music"/></svg><span>Music</span></button>
+      <button data-tab="settings"><svg class="i"><use href="#i-gear"/></svg><span>Settings</span></button>
+    </nav>
+    <div class="device">
+      <span id="sync" class="sync" role="status"><svg class="i xs ok-i"><use href="#i-check"/></svg><svg class="i xs err-i"><use href="#i-alert"/></svg><span></span></span>
+      <span id="battery" class="battery hidden">
+        <svg class="cell" viewBox="0 0 26 14" aria-hidden="true"><rect x="0.75" y="0.75" width="22" height="12.5" rx="3" fill="none" stroke="currentColor" stroke-width="1.5" opacity=".6"/><rect x="23.6" y="4.5" width="2" height="5" rx="1" fill="currentColor" opacity=".6"/><rect class="fill" x="2.6" y="2.6" width="18.3" height="8.8" rx="1.5"/></svg>
+        <svg class="i xs bolt"><use href="#i-bolt"/></svg>
+        <b></b>
+      </span>
+      <button id="connect" class="btn" title="Choose a keyboard" aria-label="Choose a keyboard"><svg class="i sm"><use href="#i-usb"/></svg><span id="device-name">Connect</span></button>
+      <button id="lights" class="btn icon" aria-pressed="true" aria-label="Lights" title="Lights on or off (O)"><svg class="i"><use href="#i-power"/></svg></button>
+    </div>
+  </header>
 
-    <div class="main">
-      <header class="topbar">
+  <main>
+    <section id="welcome" class="welcome hidden">
+      <p id="welcome-text">Plug in your AJAZZ keyboard to change its lighting, keys and macros.</p>
+      <button id="welcome-connect" class="btn primary">Connect keyboard</button>
+      <button id="demo" class="btn">Try without one</button>
+      <a id="welcome-linux" class="hidden" href="#settings">Linux needs a one-time permission</a>
+    </section>
+
+    <div class="bench">
+      <div class="stage"><canvas id="stage" role="img" aria-label="Your keyboard"></canvas></div>
+
+      <!-- controls next to the keyboard -->
+      <section class="side" data-panel="light">
+        <h2 id="effect-name"></h2>
+        <div class="field">
+          <label for="brightness">Brightness</label>
+          <div class="slider"><input type="range" id="brightness" min="1" max="5"><output></output></div>
+        </div>
+        <div class="field">
+          <label for="speed">Speed</label>
+          <div class="slider"><input type="range" id="speed" min="1" max="5"><output></output></div>
+        </div>
+        <div class="field">
+          <span class="label">Direction</span>
+          <div class="seg" id="direction">
+            <button data-v="0"><svg class="i sm"><use href="#i-arrow-right"/></svg>Right</button>
+            <button data-v="1"><svg class="i sm"><use href="#i-arrow-left"/></svg>Left</button>
+          </div>
+        </div>
+        <div class="field">
+          <span class="label">Colour</span>
+          <div id="palette" class="swatches"></div>
+        </div>
+        <p id="effect-note" class="note"></p>
+      </section>
+
+      <section class="side" data-panel="rgb">
+        <div class="seg" id="tool">
+          <button data-tool="paint" class="active" title="Click or drag to paint"><svg class="i sm"><use href="#i-brush"/></svg>Paint</button>
+          <button data-tool="pick" title="Copy a key's colour"><svg class="i sm"><use href="#i-drop"/></svg>Pick</button>
+          <button data-tool="select" title="Limit patterns to some keys"><svg class="i sm"><use href="#i-select"/></svg>Select</button>
+        </div>
+        <div class="field">
+          <span class="label">Brush</span>
+          <div class="brushes">
+            <input type="color" id="brush" value="#ff3d77" aria-label="Brush colour" title="Brush colour">
+            <div id="swatches" class="swatches small"></div>
+          </div>
+        </div>
+        <div class="row">
+          <button id="undo" class="btn icon" aria-label="Undo" title="Undo (Ctrl+Z)"><svg class="i"><use href="#i-undo"/></svg></button>
+          <button id="redo" class="btn icon" aria-label="Redo" title="Redo (Ctrl+Shift+Z)"><svg class="i"><use href="#i-redo"/></svg></button>
+          <label class="switch push" title="Show every stroke on the keyboard without saving it"><input type="checkbox" id="live-rgb"><span></span>Live preview</label>
+        </div>
+        <button id="upload" class="btn primary block">Save to keyboard</button>
+        <p id="dirty" class="note"></p>
+      </section>
+
+      <section class="side" data-panel="remap">
+        <div class="picked">
+          <span id="remap-cap" class="keycap"></span>
+          <span id="remap-none" class="note">Click a key to change it</span>
+          <label class="switch push"><input type="checkbox" id="remap-fn"><span></span>Fn layer</label>
+        </div>
+        <div class="field">
+          <label for="remap-target">Acts as</label>
+          <input id="remap-target" list="targets" placeholder="Key or media function" autocomplete="off" spellcheck="false">
+          <datalist id="targets"></datalist>
+          <div id="quick-targets" class="chips"></div>
+        </div>
+        <div class="row">
+          <button id="apply-remap" class="btn primary">Remap</button>
+          <button id="restore-key" class="btn">Restore default</button>
+        </div>
+      </section>
+
+      <section class="side" data-panel="macro">
+        <div class="picked">
+          <span id="macro-cap" class="keycap"></span>
+          <span id="macro-none" class="note">Click a key to give it a macro</span>
+          <label class="switch push"><input type="checkbox" id="macro-fn"><span></span>Fn layer</label>
+        </div>
+        <div class="field">
+          <label for="macro-events">Keys to play</label>
+          <input id="macro-events" class="mono" placeholder="+lctrl c -lctrl" autocomplete="off" spellcheck="false">
+          <p class="note"><code>+key</code> holds, <code>-key</code> lets go, <code>key</code> taps, <code>@50</code> waits 50 ms</p>
+          <div id="macro-preview" class="timeline"></div>
+        </div>
+        <div class="row">
+          <button id="apply-macro" class="btn primary">Save macro</button>
+          <label class="mini push">Repeat <input id="macro-repeat" type="number" min="1" max="255" value="1"></label>
+        </div>
+      </section>
+
+      <section class="side" data-panel="music">
+        <div class="field">
+          <span class="label">Listen to</span>
+          <div class="seg" id="music-source">
+            <button data-v="display" class="active">Tab or screen</button>
+            <button data-v="mic">Microphone</button>
+          </div>
+        </div>
+        <div class="field">
+          <span class="label">Style</span>
+          <div class="seg" id="music-style">
+            <button data-v="spectrum" class="active">Spectrum</button>
+            <button data-v="pulse">Pulse</button>
+            <button data-v="wave">Wave</button>
+          </div>
+        </div>
+        <div class="field">
+          <span class="label">Colour</span>
+          <div class="seg" id="music-color">
+            <button data-v="rainbow" class="active">Rainbow</button>
+            <button data-v="single">One colour</button>
+          </div>
+          <div id="music-pick" class="brushes hidden">
+            <input type="color" id="music-hex" value="#ff5c8a" aria-label="Music colour">
+            <div id="music-swatches" class="swatches small"></div>
+          </div>
+        </div>
+        <div class="field">
+          <label for="music-sens">Sensitivity</label>
+          <div class="slider"><input type="range" id="music-sens" min="1" max="5" value="3"><output></output></div>
+        </div>
+        <canvas id="music-bars" class="bars" aria-hidden="true"></canvas>
+        <button id="music-toggle" class="btn primary block"><span>Start</span></button>
+        <p id="music-note" class="note"></p>
+      </section>
+
+      <!-- wide content under the keyboard -->
+      <section class="below" data-panel="light">
+        <div id="gallery" class="gallery"></div>
+      </section>
+
+      <section class="below split" data-panel="rgb">
         <div>
-          <h1 id="page-title">Lighting</h1>
-          <p id="page-sub" class="muted">Pick an effect, it applies right away.</p>
+          <div class="head"><h2>Patterns</h2><span id="sel-count" class="note"></span><button id="clear-sel" class="btn small hidden">Clear selection</button></div>
+          <div id="patterns" class="chips"></div>
+          <label class="mini">Second gradient colour <input type="color" id="brush2" value="#3d7bff"></label>
         </div>
-        <div class="top-actions">
-          <span id="sync" class="sync"><svg class="i xs ok-i"><use href="#i-check"/></svg><svg class="i xs err-i"><use href="#i-alert"/></svg><span></span></span>
-          <div id="status" class="status">
-            <div><span class="dot"></span><span class="name" id="device-name">Not connected</span></div>
-            <div id="battery" class="battery-gauge hidden">
-              <svg class="cell" viewBox="0 0 26 14" aria-hidden="true"><rect x="0.75" y="0.75" width="22" height="12.5" rx="3" fill="none" stroke="currentColor" stroke-width="1.5" opacity=".6"/><rect x="23.6" y="4.5" width="2" height="5" rx="1" fill="currentColor" opacity=".6"/><rect class="fill" x="2.6" y="2.6" width="18.3" height="8.8" rx="1.5"/></svg>
-              <svg class="i xs bolt"><use href="#i-bolt"/></svg>
-              <b></b>
-            </div>
-          </div>
-          <button id="lights" class="icon-btn" aria-pressed="true" title="Lights on / off (o)"><svg class="i"><use href="#i-power"/></svg></button>
-          <button id="connect" class="btn primary"><svg class="i sm"><use href="#i-usb"/></svg><span>Connect</span></button>
-        </div>
-      </header>
-
-      <section id="welcome" class="welcome hidden">
         <div>
-          <h2>Connect your AJAZZ keyboard</h2>
-          <p>Plug in the USB cable or the 2.4G dongle, press <b>Connect</b> and pick the keyboard.
-            Nothing to install. Works with the <b>AK820 Max Plus</b>, plus experimental
-            lighting for the <b>AK820 Pro, AK820 MAX, AK980 MAX</b> and other keyboards of AJAZZ's web driver (USB cable only).</p>
-          <p id="welcome-note" class="muted small"></p>
-        </div>
-        <div class="welcome-actions">
-          <button id="welcome-connect" class="btn primary lg"><svg class="i"><use href="#i-usb"/></svg>Connect keyboard</button>
-          <button id="demo" class="btn ghost">Try the demo</button>
-        </div>
-      </section>
-
-      <section class="stage">
-        <canvas id="stage" aria-label="keyboard"></canvas>
-        <div id="stage-hint" class="stage-hint"></div>
-      </section>
-
-      <!-- LIGHTING -->
-      <section id="tab-light" class="panel active">
-        <div class="cards two">
-          <div class="card">
-            <div class="card-head"><h3>Effects</h3><span id="effect-name" class="muted"></span></div>
-            <div id="gallery" class="gallery"></div>
-          </div>
-          <div class="card">
-            <div class="card-head"><h3>Tune</h3></div>
-            <div class="field">
-              <label for="brightness">Brightness</label>
-              <div class="slider"><input type="range" id="brightness" min="1" max="5"><output></output></div>
-            </div>
-            <div class="field">
-              <label for="speed">Speed</label>
-              <div class="slider"><input type="range" id="speed" min="1" max="5"><output></output></div>
-            </div>
-            <div class="field">
-              <label>Direction</label>
-              <div class="seg" id="direction">
-                <button data-v="0"><svg class="i sm"><use href="#i-arrow-right"/></svg>Left to right</button>
-                <button data-v="1"><svg class="i sm"><use href="#i-arrow-left"/></svg>Right to left</button>
-              </div>
-            </div>
-            <div class="field">
-              <label>Colour</label>
-              <div id="palette" class="swatches"></div>
-            </div>
-          </div>
+          <div class="head"><h2>Designs</h2>
+            <button id="export" class="btn small push">Export</button>
+            <label class="btn small">Import<input type="file" id="import" accept=".json" hidden></label></div>
+          <form id="preset-form" class="row">
+            <input id="preset-name" placeholder="Name this design" aria-label="Design name" autocomplete="off">
+            <button id="save-preset" class="btn">Save</button>
+          </form>
+          <div id="preset-list" class="chips"></div>
         </div>
       </section>
 
-      <!-- PER-KEY -->
-      <section id="tab-rgb" class="panel">
-        <div class="toolbar card">
-          <div class="seg icons" id="tool">
-            <button data-tool="paint" class="active" title="Paint (click or drag)"><svg class="i"><use href="#i-brush"/></svg>Paint</button>
-            <button data-tool="pick" title="Pick a key's colour"><svg class="i"><use href="#i-drop"/></svg>Pick</button>
-            <button data-tool="select" title="Select keys for patterns"><svg class="i"><use href="#i-select"/></svg>Select</button>
-          </div>
-          <div class="tool-sep"></div>
-          <div id="swatches" class="swatches small"></div>
-          <label class="color-chip" title="Brush colour"><input type="color" id="brush" value="#ff3d77"><span>Brush</span></label>
-          <label class="color-chip" title="Second colour, for gradients"><input type="color" id="brush2" value="#3d7bff"><span>Second</span></label>
-          <div class="tool-sep"></div>
-          <button id="undo" class="icon-btn" title="Undo (ctrl+z)"><svg class="i"><use href="#i-undo"/></svg></button>
-          <button id="redo" class="icon-btn" title="Redo (ctrl+y)"><svg class="i"><use href="#i-redo"/></svg></button>
-        </div>
-        <div class="cards three">
-          <div class="card">
-            <div class="card-head"><h3>Patterns</h3><span class="muted small" id="sel-count"></span></div>
-            <div id="patterns" class="chips"></div>
-            <button id="clear-sel" class="btn ghost sm">Clear selection</button>
-          </div>
-          <div class="card">
-            <div class="card-head"><h3>Presets</h3></div>
-            <div class="inline">
-              <input id="preset-name" placeholder="name your design">
-              <button id="save-preset" class="btn sm">Save</button>
-            </div>
-            <div id="preset-list" class="preset-list"></div>
-            <div class="inline">
-              <button id="export" class="btn ghost sm">Export file</button>
-              <label class="btn ghost sm">Import file<input type="file" id="import" accept=".json" hidden></label>
-            </div>
-          </div>
-          <div class="card accent">
-            <div class="card-head"><h3>Send to keyboard</h3></div>
-            <label class="switch"><input type="checkbox" id="live-rgb"><span></span>Live preview on keyboard</label>
-            <p class="muted small">Live mirrors every stroke without saving. Upload stores the design on the keyboard.</p>
-            <button id="upload" class="btn primary block"><svg class="i"><use href="#i-upload"/></svg>Upload design</button>
-            <span id="dirty" class="dirty"></span>
-          </div>
-        </div>
+      <section class="below" data-panel="remap">
+        <div class="head"><h2>Remapped keys</h2><button id="reset-keys" class="btn small danger push">Reset all keys</button></div>
+        <ul id="remap-list" class="rows"></ul>
       </section>
 
-      <!-- REMAP -->
-      <section id="tab-remap" class="panel">
-        <div class="cards two">
-          <div class="card">
-            <div class="card-head"><h3>Change a key</h3>
-              <label class="switch sm"><input type="checkbox" id="remap-fn"><span></span>Fn layer</label></div>
-            <div class="picked">
-              <div id="remap-cap" class="keycap empty">?</div>
-              <svg class="i"><use href="#i-arrow-right"/></svg>
-              <input id="remap-target" list="targets" placeholder="search a function: esc, volup, f13…">
-            </div>
-            <datalist id="targets"></datalist>
-            <div id="quick-targets" class="chips"></div>
-            <div class="inline">
-              <button id="apply-remap" class="btn primary">Apply</button>
-              <button id="restore-key" class="btn ghost">Restore default</button>
-            </div>
-          </div>
-          <div class="card">
-            <div class="card-head"><h3>Your remaps</h3>
-              <button id="reset-keys" class="btn danger sm">Reset all</button></div>
-            <ul id="remap-list" class="rows"></ul>
-          </div>
-        </div>
-      </section>
-
-      <!-- MACRO -->
-      <section id="tab-macro" class="panel">
-        <div class="cards two">
-          <div class="card">
-            <div class="card-head"><h3>Record a macro</h3>
-              <label class="switch sm"><input type="checkbox" id="macro-fn"><span></span>Fn layer</label></div>
-            <div class="picked">
-              <div id="macro-cap" class="keycap empty">?</div>
-              <svg class="i"><use href="#i-macro"/></svg>
-              <input id="macro-events" placeholder="+lctrl c -lctrl" spellcheck="false">
-            </div>
-            <p class="muted small"><code>+key</code> press, <code>-key</code> release, <code>key</code> tap, <code>@ms</code> delay after</p>
-            <div id="macro-preview" class="timeline"></div>
-            <div class="inline">
-              <label class="mini">repeat <input id="macro-repeat" type="number" min="1" max="255" value="1"></label>
-              <button id="apply-macro" class="btn primary">Store macro</button>
-            </div>
-          </div>
-          <div class="card">
-            <div class="card-head"><h3>Your macros</h3></div>
-            <ul id="macro-list" class="rows"></ul>
-          </div>
-        </div>
-      </section>
-
-      <!-- MUSIC -->
-      <section id="tab-music" class="panel">
-        <div class="cards two">
-          <div class="card">
-            <div class="card-head"><h3>Music sync</h3><span id="music-state" class="muted small">stopped</span></div>
-            <div class="field">
-              <label>Listen to</label>
-              <div class="seg" id="music-source">
-                <button data-v="display" class="active">Tab / screen audio</button>
-                <button data-v="mic">Microphone</button>
-              </div>
-            </div>
-            <div class="field">
-              <label>Style</label>
-              <div class="seg" id="music-style">
-                <button data-v="spectrum" class="active">Spectrum</button>
-                <button data-v="pulse">Pulse</button>
-                <button data-v="wave">Wave</button>
-              </div>
-            </div>
-            <div class="field">
-              <label>Colour</label>
-              <div class="seg" id="music-color">
-                <button data-v="rainbow" class="active">Rainbow</button>
-                <button data-v="single">Single colour</button>
-              </div>
-              <div id="music-pick" class="music-pick hidden">
-                <label class="color-chip" title="Music colour"><input type="color" id="music-hex" value="#ff5c8a"><span>Pick</span></label>
-                <div id="music-swatches" class="swatches small"></div>
-              </div>
-            </div>
-            <div class="field">
-              <label for="music-sens">Sensitivity</label>
-              <div class="slider"><input type="range" id="music-sens" min="1" max="5" value="3"><output></output></div>
-            </div>
-            <button id="music-toggle" class="btn primary block lg"><svg class="i"><use href="#i-music"/></svg><span>Start</span></button>
-          </div>
-          <div class="card">
-            <div class="card-head"><h3>Levels</h3></div>
-            <canvas id="music-bars" class="bars"></canvas>
-            <p class="muted small">For tab audio, pick the tab in the share dialog and keep <b>Share tab audio</b> on.
-              Whole-screen system audio works on Windows and ChromeOS.</p>
-            <p class="muted small">Music sync runs in this page: switching tabs is fine, but closing it stops the
-              lights and the keyboard goes back to its saved effect. Want it without a browser?
-              <code>openajazz music</code> does the same from a terminal.</p>
-          </div>
-        </div>
-      </section>
-
-      <!-- SETTINGS -->
-      <section id="tab-settings" class="panel">
-        <div class="cards three">
-          <p id="lighting-only" class="muted hidden">Only lighting is supported on the
-            <span id="lighting-only-name"></span> so far.</p>
-          <div class="card keys-only">
-            <div class="card-head"><h3>Sleep after</h3></div>
-            <div class="seg vertical" id="sleep">
-              <button data-v="1">5 minutes</button><button data-v="2">15 minutes</button>
-              <button data-v="3">30 minutes</button><button data-v="4">Never</button>
-            </div>
-          </div>
-          <div class="card keys-only">
-            <div class="card-head"><h3>Key response</h3></div>
-            <div class="seg vertical" id="response">
-              <button data-v="1">Gear 1 (fastest)</button><button data-v="2">Gear 2</button><button data-v="3">Gear 3</button>
-            </div>
-            <label class="switch"><input type="checkbox" id="fn-switch"><span></span>Fn switch</label>
-            <p class="muted small">The Fn switch had no visible effect in hardware tests so far.</p>
-          </div>
-          <div class="card">
-            <div class="card-head"><h3>Keyboard</h3></div>
-            <button id="factory" class="btn danger block keys-only">Restore factory settings</button>
-            <details class="log">
-              <summary>Packet log</summary>
-              <pre id="log"></pre>
-            </details>
-          </div>
-        </div>
-        <div class="card about">
-          <h3>About</h3>
-          <p>Unofficial, not affiliated with AJAZZ. Works in <b>Chrome, Edge or Opera on a computer</b>
-            (Windows, macOS, Linux, ChromeOS) over the USB cable or the 2.4G dongle. Phones, Safari and
-            Firefox don't support WebHID, and the keyboard doesn't expose its settings over Bluetooth.</p>
-          <p>On Linux, allow your user to open the keyboard once:
-            <code class="copy" id="udev-cmd">curl -fsSL https://raw.githubusercontent.com/shrey715/openajazz/main/udev/70-openajazz.rules | sudo tee /etc/udev/rules.d/70-openajazz.rules && sudo udevadm control --reload && sudo udevadm trigger</code></p>
-          <p>The keyboard can't report its settings back, so this page remembers what it last sent, in your browser.
-            Prefer the terminal? <a href="https://github.com/shrey715/openajazz#install">openajazz</a> has a CLI, a TUI and an AppImage.</p>
-          <p class="muted small">AK820 Pro family support is built on work by
-            <a href="https://github.com/igordev96/AJAZZ-AK820-Pro-Driver" target="_blank" rel="noopener">igordev96</a>,
-            <a href="https://github.com/deddroid/ak820-rs" target="_blank" rel="noopener">deddroid</a> and
-            <a href="https://github.com/hcristosm/ak820-linux" target="_blank" rel="noopener">hcristosm</a>; lighting for
-            AJAZZ's web-driver keyboards also on
-            <a href="https://github.com/chudoyoodo/ajazz-ak820-max-he" target="_blank" rel="noopener">chudoyoodo</a>'s; effect previews by
-            <a href="https://github.com/prasoondev/ajazz-linux" target="_blank" rel="noopener">prasoondev</a>.
-            All MIT licensed: <a href="licenses.txt" target="_blank">licence notices</a>.</p>
-        </div>
+      <section class="below" data-panel="macro">
+        <div class="head"><h2>Saved macros</h2></div>
+        <ul id="macro-list" class="rows"></ul>
       </section>
     </div>
 
-    <nav class="bottom-nav" role="tablist"></nav>
-  </div>
+    <div class="settings" data-panel="settings">
+      <section id="keyboard-settings">
+        <h2>Keyboard</h2>
+        <div class="setting"><span>Sleep after</span>
+          <div class="seg" id="sleep"><button data-v="1">5 min</button><button data-v="2">15 min</button><button data-v="3">30 min</button><button data-v="4">Never</button></div></div>
+        <div class="setting"><span>Key response</span>
+          <div class="seg" id="response"><button data-v="1">Fastest</button><button data-v="2">Medium</button><button data-v="3">Slowest</button></div></div>
+        <div class="setting"><span>Fn switch <small>No visible effect in our tests</small></span>
+          <label class="switch"><input type="checkbox" id="fn-switch" aria-label="Fn switch"><span></span></label></div>
+        <div class="setting"><span>Factory settings <small>Erases everything stored on the keyboard</small></span>
+          <button id="factory" class="btn danger">Restore</button></div>
+      </section>
+
+      <section>
+        <h2>Supported keyboards</h2>
+        <table>
+          <tr><th scope="row">AK820 Max Plus <small>USB ID 1a2c:a036</small></th><td>Everything, by cable or 2.4G dongle</td></tr>
+          <tr><th scope="row">AK820 Pro <small>0c45:8009 or 0c45:800a</small></th><td>Lighting and music, by cable. Experimental</td></tr>
+          <tr><th scope="row">AK820 MAX, AK980 MAX, AK680 MAX and others <small>other 0c45 IDs</small></th><td>Lighting, by cable. Experimental</td></tr>
+        </table>
+        <p class="note">AJAZZ sells different boards under the same name, so go by the USB ID. Bluetooth can't carry settings. If yours isn't recognised, connect it, copy the packet log below and <a href="https://github.com/shrey715/openajazz/issues" target="_blank" rel="noopener">open an issue</a>.</p>
+      </section>
+
+      <section id="linux">
+        <h2>Linux permission</h2>
+        <p class="note">Run this once, then replug the keyboard.</p>
+        <div class="command"><code id="udev-cmd">curl -fsSL https://raw.githubusercontent.com/shrey715/openajazz/main/udev/70-openajazz.rules | sudo tee /etc/udev/rules.d/70-openajazz.rules && sudo udevadm control --reload && sudo udevadm trigger</code>
+          <button id="copy-udev" class="btn">Copy</button></div>
+      </section>
+
+      <section>
+        <div class="head"><h2>Packet log</h2><button id="copy-log" class="btn small push">Copy</button></div>
+        <pre id="log" tabindex="0" aria-label="Packet log"></pre>
+      </section>
+
+      <footer>
+        <p><a href="https://github.com/shrey715/openajazz" target="_blank" rel="noopener">openajazz</a> <span id="version"></span> is unofficial and not affiliated with AJAZZ. There is also a desktop app and a terminal version.</p>
+        <p>Built on work by <a href="https://github.com/prasoondev/ajazz-linux" target="_blank" rel="noopener">prasoondev</a>, <a href="https://github.com/igordev96/AJAZZ-AK820-Pro-Driver" target="_blank" rel="noopener">igordev96</a>, <a href="https://github.com/deddroid/ak820-rs" target="_blank" rel="noopener">deddroid</a>, <a href="https://github.com/hcristosm/ak820-linux" target="_blank" rel="noopener">hcristosm</a> and <a href="https://github.com/chudoyoodo/ajazz-ak820-max-he" target="_blank" rel="noopener">chudoyoodo</a>. <a href="licenses.txt" target="_blank">Licences</a></p>
+      </footer>
+    </div>
+  </main>
 
   <div id="toasts" class="toasts" aria-live="polite"></div>
 
-  <dialog id="confirm">
+  <dialog id="confirm" aria-labelledby="confirm-title">
     <form method="dialog">
-      <h3 id="confirm-title">Are you sure?</h3>
-      <p id="confirm-text" class="muted"></p>
-      <div class="inline end">
-        <button value="no" class="btn ghost">Cancel</button>
-        <button value="yes" class="btn danger">Yes, do it</button>
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-text"></p>
+      <div class="row end">
+        <button value="no" class="btn">Cancel</button>
+        <button value="yes" id="confirm-yes" class="btn danger"></button>
       </div>
     </form>
   </dialog>

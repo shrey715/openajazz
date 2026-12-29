@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Experimental lighting for the keyboards AJAZZ configures through its web driver (USB ID `0c45:xxxx`, cable only): AK820 MAX (including `0c45:8044`), AK980 MAX and PRO, AK680 MAX and V2, AK870MC, SK98, ALUX75 PRO, AK029, AK039 and newer AK820s. Effects on all of them, per-key colours on the AK820s. We haven't tried it on a real keyboard, so please report how it goes.
+- Web app: new layout. The controls sit next to the keyboard, the sections are in the top bar, and there's far less text.
 - Web app: Connect now shows every Sonix keyboard. If yours isn't supported, its details appear in the packet log, ready to paste into an issue.
 - Web app: no more "Failed to execute 'put' on 'Cache'" errors when a browser extension is active.
 - Lighting for these keyboards was checked against [hcristosm/ak820-linux](https://github.com/hcristosm/ak820-linux) and [chudoyoodo/ajazz-ak820-max-he](https://github.com/chudoyoodo/ajazz-ak820-max-he) (both MIT).
