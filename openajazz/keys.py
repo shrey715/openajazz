@@ -182,6 +182,14 @@ PRO_KEY_INDEX = {
     0x50: 99, 0x51: 100, 0x4F: 102,
 }
 PRO_INDEX_BY_LED = {LED_BY_CODE[code]: index for code, index in PRO_KEY_INDEX.items()}
+PRO_MODES_SCROLLING = 10  # the one effect that runs up / down
+
+# AJAZZ's web-driver family (webboard.py) has the same effects, but counts keys from 0 in
+# rows of 16 where the AK820 Pro counts from 1 in rows of 18.  The conversion is
+# hcristosm/ak820-linux's, and holds for every layout in AJAZZ's web driver.
+WEB_SLOT_BY_LED = {led: (i - 1) // 18 * 16 + (i - 1) % 18 for led, i in PRO_INDEX_BY_LED.items()}
+WEB_SLOT_BY_LED[LED_BY_CODE[0x4D]] = 107  # End
+WEB_ISO_SLOTS = {97: 76, 98: 64}  # ISO keys next to Enter and left Shift copy those
 
 ALL_MODES = {**LIGHT_MODES, **PRO_MODES}
 
@@ -193,7 +201,7 @@ class Board:
     modes: dict
     slugs: dict
     static_mode: int
-    lighting_only: bool = False
+    can: frozenset  # keys (remaps, macros, settings), per-key, live (preview and music sync)
 
     def slug(self, mode: int) -> str:
         return next((s for s, m in self.slugs.items() if m == mode), "")
@@ -204,8 +212,39 @@ class Board:
         return mode if ok else self.static_mode
 
 
-MAX_PLUS = Board("AK820 Max Plus", LIGHT_MODES, EFFECT_SLUGS, 7)
-AK820_PRO = Board("AK820 Pro family", PRO_MODES, PRO_SLUGS, 101, lighting_only=True)
+MAX_PLUS = Board("AK820 Max Plus", LIGHT_MODES, EFFECT_SLUGS, 7, frozenset({"keys", "per-key", "live"}))
+AK820_PRO = Board("AK820 Pro family", PRO_MODES, PRO_SLUGS, 101, frozenset({"per-key", "live"}))
+
+# Web-driver family: USB product id -> the product names seen with it.  An id alone isn't
+# enough, 8044 is three different keyboards.  Per-key colours only where the layout is
+# the one we draw; on the others the keys we don't know would go dark.
+WEB_PRODUCTS = {
+    0x8006: ("AK870MC",), 0x8009: ("AK820", "AK980 PRO"), 0x800A: ("AK820", "820PRO"),
+    0x800D: ("AJAZZ SK98",), 0x800F: ("AJAZZ SK98",), 0x8029: ("AK980 PRO",), 0x8033: ("AK820MAX",),
+    0x8039: ("AK980 PRO",), 0x8043: ("AK980 MAX",), 0x8044: ("AK820MAX", "AJAZZ AK029", "QS87"),
+    0x8045: ("AJAZZ AK029",), 0x8046: ("AJAZZ AK029",), 0x8049: ("820PRO",),
+    **{pid: ("AK980 MAX",) for pid in range(0x8050, 0x8055)}, 0x8070: ("AK820MAX",),
+    0x8099: ("AK820",), 0x80A0: ("AK820MAX",), 0x80B0: ("AK820MAX",), 0x80B1: ("AK820MAX",),
+    0x80B2: ("AJAZZ AK680 MAX",), 0x80B4: ("AJAZZ AK680 MAX",), 0x80B7: ("AJAZZ ALUX75 PRO",),
+    0x80BC: ("AJAZZ AK680 V2",), 0x80C1: ("AJAZZ AK680 V2",), 0x80C2: ("AJAZZ AK680 V2",),
+    0x80D5: ("AJAZZ AK039",), 0x80D6: ("AJAZZ AK039",), 0x8802: ("AK980 PRO", "AJAZZ AK980 V2 PRO"),
+    0x8803: ("AJAZZ AK980 V2 PRO",), **{pid: ("AK820",) for pid in range(0x880D, 0x8813)},
+}
+WEB_PER_KEY = ("AK820", "820PRO", "AK820MAX")
+_WEB_NAMES = {"AK820": "AK820 Pro", "820PRO": "AK820 Pro", "AK820MAX": "AK820 MAX"}
+WEB_BOARDS = {
+    product: Board(_WEB_NAMES.get(product, product.removeprefix("AJAZZ ")),
+                   PRO_MODES if product in WEB_PER_KEY else
+                   {m: v for m, v in PRO_MODES.items() if m != CUSTOM_MODE},
+                   PRO_SLUGS, 101, frozenset({"per-key"} if product in WEB_PER_KEY else ()))
+    for product in sorted({p for names in WEB_PRODUCTS.values() for p in names})}
+
+
+def web_board(product_id: int, name: str) -> Board | None:
+    """The board for a USB id and product name (Linux puts the manufacturer in front)."""
+    words = f" {name.strip().lower()}"
+    return next((WEB_BOARDS[p] for p in sorted(WEB_PRODUCTS.get(product_id, ()), key=len, reverse=True)
+                 if words.endswith(f" {p.lower()}")), None)
 DEFAULT_BRIGHTNESS, DEFAULT_SPEED, MAX_LEVEL = 5, 4, 5
 
 # Fixed effect palette, colorindex 0..7 (vendor buttons 0x58..0x5F).

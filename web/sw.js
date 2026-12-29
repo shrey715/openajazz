@@ -1,5 +1,5 @@
 // Offline cache for the app shell, so the installed web app opens without a network.
-const CACHE = "openajazz-v8";
+const CACHE = "openajazz-v9";
 const SHELL = ["./", "index.html", "style.css", "app.js", "protocol.js", "effects.js", "data.js",
   "icon.svg", "manifest.webmanifest", "ticker.js", "licenses.txt"];
 
@@ -16,10 +16,13 @@ self.addEventListener("activate", (e) => {
 
 // network first so updates show up right away, cache as the fallback
 self.addEventListener("fetch", (e) => {
-  if (e.request.method !== "GET") return;
+  // only our own files: browser extensions make requests here too, and those can't be cached
+  if (e.request.method !== "GET" || new URL(e.request.url).origin !== self.location.origin) return;
   e.respondWith(fetch(e.request).then((res) => {
-    const copy = res.clone();
-    caches.open(CACHE).then((c) => c.put(e.request, copy));
+    if (res.ok) {
+      const copy = res.clone();
+      e.waitUntil(caches.open(CACHE).then((c) => c.put(e.request, copy)).catch(() => {}));
+    }
     return res;
   }).catch(() => caches.match(e.request)));
 });

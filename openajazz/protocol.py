@@ -24,6 +24,9 @@ PRODUCTS = {0xA036: "USB (wired)", 0x8FFF: "2.4G dongle"}
 PRO_VENDOR_ID = 0x0C45
 PRO_PRODUCTS = {0x8009: "USB (wired)", 0x800A: "USB (wired)"}
 PRO_CONTROL_USAGE = (0xFF13, 0x01)
+# web-driver family, driven by webboard.py: the pages AJAZZ's own driver accepts
+WEB_VENDOR_ID = PRO_VENDOR_ID
+WEB_PAGES = (0xFF68, 0xFF80, 0xFF60, 0xFF00, 0xFF01, 0xFF1B)
 MAGIC = bytes([0xAA, 0x55, 0xCC, 0x33])
 REPORT_LEN = 64
 CHUNK = 54  # payload bytes per bulk packet (64 - 4 magic - 1 cmd - 5 spare)
@@ -60,11 +63,15 @@ class HidInterface:
     is_control: bool
     bus: int = 0x03
     board: keys.Board = keys.MAX_PLUS
+    vendor_id: int = VENDOR_ID
+    report_size: int = 64
 
     @property
     def connection(self) -> str:
         if self.bus == 0x05:
             return "Bluetooth"
+        if self.board in keys.WEB_BOARDS.values():
+            return "USB (wired)"
         return {**PRODUCTS, **PRO_PRODUCTS}.get(self.product_id, f"PID {self.product_id:04x}")
 
 
@@ -74,10 +81,27 @@ def _is_control_descriptor(desc: bytes) -> bool:
     return bytes([0x06, 0x02, 0xFF, 0x09, 0x02]) in desc
 
 
-def top_level_usages(desc: bytes) -> list[tuple[int, int]]:
-    """(usage page, usage) of every top-level collection in a report descriptor."""
+@dataclass
+class Collection:
+    """A top-level collection of a report descriptor, with its largest report sizes in bytes."""
+    page: int
+    usage: int
+    input: int = 0
+    output: int = 0
+
+
+def top_level_collections(desc: bytes) -> list[Collection]:
     found, stack = [], []
     page, usage, depth, i = 0, None, 0, 0
+    bits = count = report = 0
+    sizes: dict[tuple[str, int], int] = {}
+
+    def flush():
+        if found:
+            for kind in ("input", "output"):
+                setattr(found[-1], kind, max((n for (k, _), n in sizes.items() if k == kind), default=0) // 8)
+        sizes.clear()
+
     while i < len(desc):
         prefix = desc[i]
         if prefix == 0xFE:  # long item: size byte, tag byte, data
@@ -89,21 +113,38 @@ def top_level_usages(desc: bytes) -> list[tuple[int, int]]:
         tag = prefix & 0xFC
         if tag == 0x04:  # Usage Page
             page = value
+        elif tag == 0x74:  # Report Size
+            bits = value
+        elif tag == 0x94:  # Report Count
+            count = value
+        elif tag == 0x84:  # Report ID
+            report = value
         elif tag == 0xA4:  # Push
-            stack.append(page)
+            stack.append((page, bits, count, report))
         elif tag == 0xB4 and stack:  # Pop
-            page = stack.pop()
+            page, bits, count, report = stack.pop()
         elif tag == 0x08 and usage is None:  # Usage; 4-byte ones carry their page
             usage = (value >> 16, value & 0xFFFF) if size == 4 else (None, value)
+        elif tag in (0x80, 0x90):  # Input, Output
+            kind = ("input" if tag == 0x80 else "output", report)
+            sizes[kind] = sizes.get(kind, 0) + bits * count
         elif tag == 0xA0:  # Collection
-            if depth == 0 and usage is not None:
-                found.append((page if usage[0] is None else usage[0], usage[1]))
+            if depth == 0:
+                flush()
+                own = usage or (None, 0)
+                found.append(Collection(page if own[0] is None else own[0], own[1]))
             depth += 1
         elif tag == 0xC0:  # End Collection
             depth = max(depth - 1, 0)
         if prefix & 0x0C == 0:  # main items clear the local usage
             usage = None
+    flush()
     return found
+
+
+def top_level_usages(desc: bytes) -> list[tuple[int, int]]:
+    """(usage page, usage) of every top-level collection in a report descriptor."""
+    return [(c.page, c.usage) for c in top_level_collections(desc)]
 
 
 @dataclass
@@ -139,6 +180,23 @@ def _scan() -> list[_Node]:
     return nodes
 
 
+def _web_controls(nodes: list[_Node]) -> dict:
+    """Web-driver keyboards: device -> (control interface, report size)."""
+    options: dict[object, list] = {}
+    for n in nodes:
+        if n.bus == 0x03 and n.vid == WEB_VENDOR_ID and keys.web_board(n.pid, n.name):
+            for c in top_level_collections(n.descriptor):
+                if c.page in WEB_PAGES and c.output in (32, 64) and c.input == c.output:
+                    options.setdefault(n.device, []).append((c.page, n, c.output))
+    chosen = {}
+    for device, found in options.items():
+        # FF68 is the one seen on tested keyboards; otherwise there must be no doubt
+        best = [o for o in found if o[0] == 0xFF68] or found
+        if len(best) == 1:
+            chosen[device] = best[0][1:]
+    return chosen
+
+
 def find_interfaces() -> list[HidInterface]:
     """Interfaces of the attached keyboards that openajazz can drive."""
     nodes = _scan()
@@ -146,11 +204,16 @@ def find_interfaces() -> list[HidInterface]:
     # protocol, so the id alone isn't enough.
     pro = {n.device for n in nodes if n.bus == 0x03 and n.vid == PRO_VENDOR_ID
            and n.pid in PRO_PRODUCTS and PRO_CONTROL_USAGE in n.usages}
+    web = _web_controls([n for n in nodes if n.device not in pro])
     found = []
     for n in nodes:
         if n.device in pro:
             found.append(HidInterface(n.path, n.pid, n.interface, PRO_CONTROL_USAGE in n.usages,
-                                      n.bus, keys.AK820_PRO))
+                                      n.bus, keys.AK820_PRO, n.vid))
+        elif n.device in web:
+            control, size = web[n.device]
+            found.append(HidInterface(n.path, n.pid, n.interface, n is control, n.bus,
+                                      keys.web_board(n.pid, n.name), n.vid, size))
         # Known USB ids, or any other link (e.g. Bluetooth) from the same
         # vendor that exposes the config collection.
         elif n.vid == VENDOR_ID and (n.pid in PRODUCTS or _is_control_descriptor(n.descriptor)):

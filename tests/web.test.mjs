@@ -89,6 +89,81 @@ print(json.dumps([out, list(live_data(by_key_index({15: (1, 2, 3)})))]))
   eq(js, py[0], "pro packets match python");
   eq([...P.proPackets.live({ 15: [1, 2, 3] })], py[1], "pro live frame matches python");
 }
+// AJAZZ web-driver family: which interface, and nothing written before it identified itself
+{
+  const items = (n) => [{ reportId: 0, items: [{ reportSize: 8, reportCount: n }] }];
+  const dev = (productId, productName, page, size, reply) => {
+    const d = { vendorId: 0x0c45, productId, productName, opened: true, sent: [], closed: false,
+      collections: [{ usagePage: page, usage: 0x61, inputReports: items(size), outputReports: items(size), featureReports: [] }],
+      addEventListener(_, f) { d.cb = f; }, removeEventListener() {}, async close() { d.closed = true; },
+      async sendReport(id, p) {
+        d.sent.push(p[1]);
+        if (!reply) return;
+        const r = new Uint8Array(size), at = p[3] | p[4] << 8;
+        r.set([0x55, ...p.slice(1, 8)]);
+        if (p[1] === 0x10) r.set(reply.slice(at, at + p[2]), 8);
+        const other = Uint8Array.from(r); other[1] = 0xfa;
+        queueMicrotask(() => { d.cb({ data: new DataView(other.buffer) }); d.cb({ data: new DataView(r.buffer) }); });
+      } };
+    return d;
+  };
+  const info = (pid) => { const i = new Uint8Array(48); i.set([0x45, 0x0c, pid & 0xff, pid >> 8], 4); return i; };
+  const good = dev(0x8044, "AK820MAX", 0xff68, 64, info(0x8044)), tft = dev(0x8044, "AK820MAX", 0xff67, 4104);
+  const kb = await P.openFirst([tft, good], { log() {} });
+  eq([kb.constructor.name, kb.board.name, good.sent, tft.sent], ["WebBoard", "AK820 MAX", [0x10], []], "web board opens");
+  await kb.setLight(101);
+  await kb.setCustomColors({ 55: [1, 2, 3] });
+  eq(good.sent, [0x10, 0x23, 0x23, ...Array(10).fill(0x24)], "web board commands");
+  const wrong = dev(0x8044, "AK820MAX", 0xff68, 64, info(0x8009));
+  let err = ""; await P.openFirst([wrong], { log() {} }).catch((e) => (err = e.message));
+  eq([/nothing was changed/.test(err), wrong.sent, wrong.closed], [true, [0x10], true], "wrong identity");
+  const ff13 = { vendorId: 0x0c45, productId: 0x8009, productName: "AK820", opened: true, collections: [{ usagePage: 0xff13, usage: 1 }] };
+  eq((await P.openFirst([dev(0x8009, "AK820", 0xff68, 64), ff13], {})).constructor.name, "Ak820Pro", "ff13 firmware keeps its driver");
+  for (const [d, why] of [[dev(0x8044, "Other", 0xff68, 64), "name"], [dev(0x80b9, "AK820MAX", 0xff68, 64), "lightless"],
+    [dev(0x8044, "AK820MAX", 0xff68, 4096), "size"]]) eq(await P.openFirst([d], {}), null, "not a web board: " + why);
+  eq([P.WebBoard.product(dev(0x8044, "SONiX AK820MAX")), P.WebBoard.product(dev(0x8044, "NOTAK820MAX")),
+    P.WebBoard.product(dev(0x8802, "SONiX AJAZZ AK980 V2 PRO"))], ["AK820MAX", undefined, "AJAZZ AK980 V2 PRO"], "names with a manufacturer");
+  eq(P.describeDevices([good]), ['0c45:8044 "AK820MAX" ff68:0061 in 64 out 64 feature 0'], "device description");
+  err = ""; try { P.webPackets.split(0x0f, [1], 64); } catch (e) { err = e.message; }
+  eq(/isn't allowed/.test(err), true, "resets can't be sent");
+}
+// ...and the same packets as openajazz/webboard.py
+{
+  const { execFileSync } = await import("node:child_process");
+  const js = [], kb = new P.WebBoard(null, { simulated: true, log: (l) => js.push(l) });
+  for (const m of P.BOARDS.pro.modes) if (m.mode !== DATA.customMode) for (const dir of [0, 1]) await kb.setLight(m.mode, 4, 2, dir, m.mode % 8);
+  await kb.setCustomColors({ 15: [255, 0, 0], 42: [1, 1, 1], 70: [9, 8, 7] }, 3);
+  await kb.lightsOff();
+  const py = JSON.parse(execFileSync("python3", ["-c", `
+import json, sys
+sys.path.insert(0, ${JSON.stringify(root)})
+from openajazz import keys
+from openajazz.webboard import WebBoard
+out = []
+kb = WebBoard(board=keys.WEB_BOARDS["AK820MAX"], dry_run=True, log=lambda p: out.append((p[:2] + p[2:].rstrip(bytes(1))).hex(" ")))
+for m in keys.PRO_MODES:
+    if m != keys.CUSTOM_MODE:
+        for d in (0, 1): kb.set_light(m, 4, 2, d, m % 8)
+kb.set_custom_colors({15: (255, 0, 0), 42: (1, 1, 1), 70: (9, 8, 7)}, 3)
+kb.lights_off()
+print(json.dumps(out))
+`]).toString());
+  eq(js, py, "web board packets match python");
+}
+// service worker: extension and cross-origin requests are left alone, only good answers are cached
+{
+  const { readFileSync } = await import("node:fs");
+  const on = {}, put = [];
+  const cache = { put: async (r) => put.push(r.url) };
+  new Function("self", "caches", "fetch", readFileSync(root + "/web/sw.js", "utf8"))(
+    { addEventListener: (n, f) => (on[n] = f), location: { origin: "https://x.test" }, skipWaiting() {}, clients: {} },
+    { open: async () => cache, keys: async () => [], match: async () => "cached" },
+    async (r) => ({ ok: !r.url.includes("404"), clone() { return this; } }));
+  const get = async (url) => { let p = null, w = []; on.fetch({ request: { method: "GET", url }, respondWith: (x) => (p = x), waitUntil: (x) => w.push(x) }); await p; await Promise.all(w); return p !== null; };
+  eq([await get("chrome-extension://abc/x.js"), await get("https://cdn.test/a.js"), await get("https://x.test/app.js"), await get("https://x.test/404.js")],
+    [false, false, true, true], "sw handles only our files");
+  eq(put, ["https://x.test/app.js"], "sw caches only good answers");
+}
 console.log(fail ? `${fail} failures` : "all web checks passed", "| packets:", sent.length);
 if (fail) process.exit(1);
 

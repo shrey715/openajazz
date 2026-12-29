@@ -38,7 +38,7 @@ PAGES = [  # name, title, icon
     ("music", "Music", "audio-x-generic-symbolic"),
     ("settings", "Settings", "emblem-system-symbolic"),
 ]
-KEY_PAGES = ("remap", "macro", "settings")  # not on lighting-only keyboards
+PAGE_NEEDS = {"rgb": "per-key", "remap": "keys", "macro": "keys", "music": "live", "settings": "keys"}
 HINTS = {
     "light": "Live preview, approximate", "rgb": "Click or drag to paint",
     "remap": "Click the key you want to change", "macro": "Click the key that should run the macro",
@@ -107,6 +107,7 @@ class Window(Adw.ApplicationWindow):
         self.packet_log = (lambda r: print("->", r.rstrip(bytes(1)).hex(" "), flush=True)) if verbose else None
         self.kb: AnyKeyboard | None = None
         self.board_model = keys.MAX_PLUS
+        self.failed_paths = None  # what was plugged in when connecting last failed
         self.lock = threading.Lock()
         self.st = state.load()
         light = dict(self.st["light"])
@@ -246,6 +247,7 @@ class Window(Adw.ApplicationWindow):
             self.kb = open_keyboard(self.device_path, dry_run=self.dry_run, log=self.packet_log)
         except DeviceError as e:
             self.kb = None
+            self.failed_paths = [i.path for i in find_interfaces()]
             self.set_device_state(None, str(e))
             if not quiet:
                 self.toast(str(e))
@@ -267,10 +269,11 @@ class Window(Adw.ApplicationWindow):
         self.light["mode"] = board.fit_mode(self.st["light"]["mode"])
         self.fill_gallery()
         self.sync_light_controls()
-        if board.lighting_only and self.stack.get_visible_child_name() in KEY_PAGES:
+        if PAGE_NEEDS.get(self.stack.get_visible_child_name()) not in {None, *board.can}:
             self.stack.set_visible_child_name("light")
-        for name in KEY_PAGES:
-            self.stack.get_page(self.stack.get_child_by_name(name)).set_visible(not board.lighting_only)
+        for name, need in PAGE_NEEDS.items():
+            self.stack.get_page(self.stack.get_child_by_name(name)).set_visible(need in board.can)
+        self.live_row.set_sensitive("live" in board.can)
 
     def start_demo(self):
         self.dry_run = True
@@ -284,7 +287,8 @@ class Window(Adw.ApplicationWindow):
             self.battery_box.set_visible(False)
 
     def auto_connect(self):
-        if self.kb is None and not self.dry_run:
+        # A keyboard that didn't answer isn't tried again by itself: every try blocks the window.
+        if self.kb is None and not self.dry_run and [i.path for i in find_interfaces()] != self.failed_paths:
             self.connect_keyboard(quiet=True)
         return True
 

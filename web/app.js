@@ -1,6 +1,6 @@
 import { DATA } from "./data.js";
 import {
-  Ak820Pro, BOARDS, Keyboard, codeName, control, fitMode, hidSupported, loadState, parseMacroEvents,
+  Ak820Pro, BOARDS, Keyboard, WebBoard, codeName, control, fitMode, hidSupported, loadState, parseMacroEvents,
   reconnectKeyboard, requestKeyboard, saveState, targetCode,
 } from "./protocol.js";
 import { Analyzer, BANDS, MusicRenderer, REACTIVE, pattern, previewFrame } from "./effects.js";
@@ -295,7 +295,8 @@ function stageContent(t) {
 const dimmed = () => Object.fromEntries(DATA.keys.map((k) => [k.led, [26, 28, 36]]));
 
 // -- connection ----------------------------------------------------------------
-const KEY_TABS = ["remap", "macro"];  // not on lighting-only keyboards
+const TAB_NEEDS = { rgb: "per-key", remap: "keys", macro: "keys", music: "live" };
+const tabAvailable = (tab) => !TAB_NEEDS[tab] || board.can.includes(TAB_NEEDS[tab]);
 
 // Show the effects, tabs and settings this keyboard model has.
 function useBoard(next) {
@@ -304,10 +305,13 @@ function useBoard(next) {
   fillGallery();
   syncLight();
   $$(".nav button, .bottom-nav button").forEach((b) =>
-    b.classList.toggle("hidden", board.lightingOnly && KEY_TABS.includes(b.dataset.tab)));
-  $$(".keys-only").forEach((el) => el.classList.toggle("hidden", board.lightingOnly));
-  $("#lighting-only").classList.toggle("hidden", !board.lightingOnly);
-  if (board.lightingOnly && KEY_TABS.includes(activeTab)) showTab("light");
+    b.classList.toggle("hidden", !tabAvailable(b.dataset.tab)));
+  const keysToo = board.can.includes("keys");
+  $$(".keys-only").forEach((el) => el.classList.toggle("hidden", keysToo === false));
+  $("#lighting-only").classList.toggle("hidden", keysToo);
+  $("#lighting-only-name").textContent = board.name;
+  $("#live-rgb").disabled = !board.can.includes("live");
+  if (!tabAvailable(activeTab)) showTab("light");
 }
 
 async function attach(next) {
@@ -345,9 +349,10 @@ async function connect() {
 }
 $("#connect").addEventListener("click", connect);
 $("#welcome-connect").addEventListener("click", connect);
-// ?demo=pro shows the demo as an AK820 Pro family keyboard
-const DemoKeyboard = new URLSearchParams(location.search).get("demo") === "pro" ? Ak820Pro : Keyboard;
-$("#demo").addEventListener("click", () => attach(new DemoKeyboard(null, { simulated: true, log })));
+// ?demo=pro, or the name of a web-driver keyboard such as ?demo=AK820MAX, shows the demo as that one
+const demo = new URLSearchParams(location.search).get("demo");
+const DemoKeyboard = demo === "pro" ? Ak820Pro : demo in DATA.webBoards.boards ? WebBoard : Keyboard;
+$("#demo").addEventListener("click", () => attach(new DemoKeyboard(null, { simulated: true, log, product: demo })));
 
 async function pollStatus() {
   if (!kb || music.running) return;
@@ -900,7 +905,7 @@ document.addEventListener("keydown", (e) => {
   else if (!mod && e.key === "o") toggleLights();
   else if (!mod && /^[1-6]$/.test(e.key)) {
     const tab = Object.keys(TABS)[e.key - 1];
-    if (!(board.lightingOnly && KEY_TABS.includes(tab))) showTab(tab);
+    if (tabAvailable(tab)) showTab(tab);
   }
 });
 

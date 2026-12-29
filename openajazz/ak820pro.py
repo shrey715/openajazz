@@ -59,6 +59,24 @@ def light_record(effect: int, rgb: tuple[int, int, int] = (0, 0, 0), rainbow: bo
     return bytes(p)
 
 
+def effect_record(mode: int, brightness: int, speed: int, direction: int, color: int) -> bytes:
+    """The record for one of keys.PRO_MODES, with our palette colours."""
+    if mode not in keys.PRO_MODES or mode == keys.CUSTOM_MODE:
+        raise ValueError(f"effect {mode} doesn't exist on this keyboard")
+    for name, v in (("brightness", brightness), ("speed", speed)):
+        if not 1 <= v <= keys.MAX_LEVEL:
+            raise ValueError(f"{name} must be 1..{keys.MAX_LEVEL}")
+    if direction not in (0, 1):
+        raise ValueError("direction must be 0 or 1")
+    if not 0 <= color < len(keys.PALETTE):
+        raise ValueError(f"colour index must be 0..{len(keys.PALETTE) - 1}")
+    attr = keys.PRO_MODES[mode][1]
+    rgb = keys.PALETTE[color][1]
+    return light_record(mode - keys.PRO_MODE_BASE, rgb or (255, 0, 0),
+                        rgb is None and bool(attr & keys.ATTR_COLOR), brightness, speed,
+                        direction if attr & keys.ATTR_DIRECTION else 0)
+
+
 def by_key_index(colors: dict[int, tuple[int, int, int]]) -> dict[int, tuple[int, int, int]]:
     """openajazz LED numbers (AK820 Max Plus) -> this board's key indices.
 
@@ -178,20 +196,7 @@ class Ak820Pro:
     def set_light(self, mode: int, brightness: int = keys.DEFAULT_BRIGHTNESS,
                   speed: int = keys.DEFAULT_SPEED, direction: int = 0,
                   color: int = keys.RAINBOW):
-        if mode not in keys.PRO_MODES:
-            raise ValueError(f"effect {mode} doesn't exist on this keyboard")
-        for name, v in (("brightness", brightness), ("speed", speed)):
-            if not 1 <= v <= keys.MAX_LEVEL:
-                raise ValueError(f"{name} must be 1..{keys.MAX_LEVEL}")
-        if direction not in (0, 1):
-            raise ValueError("direction must be 0 or 1")
-        if not 0 <= color < len(keys.PALETTE):
-            raise ValueError(f"colour index must be 0..{len(keys.PALETTE) - 1}")
-        attr = keys.PRO_MODES[mode][1]
-        rgb = keys.PALETTE[color][1]
-        self._session(CMD_LIGHT, light_record(
-            mode - keys.PRO_MODE_BASE, rgb or (255, 0, 0), rgb is None and bool(attr & keys.ATTR_COLOR),
-            brightness, speed, direction if attr & keys.ATTR_DIRECTION else 0))
+        self._session(CMD_LIGHT, effect_record(mode, brightness, speed, direction, color))
 
     def set_custom_colors(self, colors: dict[int, tuple[int, int, int]],
                           brightness: int = keys.DEFAULT_BRIGHTNESS):

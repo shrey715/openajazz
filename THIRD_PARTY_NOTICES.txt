@@ -22,8 +22,15 @@ Used for: AK820 Pro family: protocol, key indices, live frames
 hcristosm/ak820-linux
 https://github.com/hcristosm/ak820-linux
 Copyright (c) 2026 hcristosm
-Used for: AK820 Pro family: protocol, packet layout, live frames
-(openajazz/ak820pro.py, web/protocol.js)
+Used for: AK820 Pro family: protocol, packet layout, live frames; web-driver
+keyboards: packets, key numbering (openajazz/ak820pro.py,
+openajazz/webboard.py, openajazz/keys.py, web/protocol.js, web/data.js)
+
+chudoyoodo/ajazz-ak820-max-he
+https://github.com/chudoyoodo/ajazz-ak820-max-he
+Copyright (c) 2026 chudoyoodo
+Used for: web-driver keyboards: lighting record of the magnetic AK820 MAX
+(openajazz/webboard.py, web/protocol.js)
 
 ------------------------------------------------------------------------------
 

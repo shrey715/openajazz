@@ -146,3 +146,32 @@ handled yet. A change is one session:
 
 Key remaps (`11`, `27`) replace the whole key table at once. openajazz doesn't send them,
 because the key layout is only known for the AK820 Pro itself.
+
+# Web-driver family (`0c45:xxxx`)
+
+The Sonix keyboards that AJAZZ configures at `ajazz.driveall.cn`: AK820 MAX, AK980 MAX, AK680 MAX,
+newer AK820s and more, about 35 USB product IDs. One ID can be several products (`8044` is the
+AK820 MAX, the AK029 and the QS87), so the product name matters too. Read from AJAZZ's web driver
+for interoperability, and checked against hcristosm/ak820-linux (tested on an AK820 Pro with
+firmware 1.16) and chudoyoodo/ajazz-ak820-max-he (tested on an AK820 MAX, `80b1`). Not tested by us.
+
+Output reports without a report ID, 64 or 32 bytes, on a vendor page: `FF68` on the tested
+keyboards; AJAZZ's driver also accepts `FF80`, `FF60`, `FF00`, `FF01` and `FF1B`. If the keyboard
+has page `FF13`, it is the AK820 Pro family above, and its `FF68` is the screen's data pipe.
+
+`AA cmd length offset_lo offset_hi 00 last 00`, then the data. Each report is answered by an input
+report `55 cmd ...` with its data from byte 8. Other input reports can come in between.
+
+| cmd | data |
+|---|---|
+| `10` | read device info, 48 bytes: `[4..5]` vendor ID, `[6..7]` product ID, `[8..9]` firmware, `[30]` = 1 slow replies, `[32]` = 1 damaged firmware |
+| `13` / `23` | read / set the effect, 16 bytes: the AK820 Pro family's record with `[4]` = `FF`. Scrolling's direction is 3 down, 2 up |
+| `24` | per-key colours, 512 bytes: 128 × `[slot, R, G, B]`, after effect `80` |
+
+Slots count keys from 0 in rows of 16: `(i - 1) // 18 × 16 + (i - 1) % 18` from the AK820 Pro's key
+index `i`, and End is 107. That holds for every layout in AJAZZ's driver.
+
+**Never send commands blindly here.** `0F` resets, `64`-`6A` calibrate the magnetic switches and
+`80`-`88` update the firmware. openajazz can only send the four above, and only after `10` returned
+the IDs the keyboard has on USB. Because the family can be read back, remaps (`12` / `22`) and
+magnetic settings (`17` / `27`) could be added safely by changing only what was read.

@@ -260,6 +260,16 @@ export const proPackets = {
     p.set([0xaa, 0x55], 14);
     return p;
   },
+  // the record for one of the family's effects, with our palette colours
+  effect(mode, brightness = 5, speed = 4, direction = 0, color = DATA.rainbow) {
+    const m = DATA.pro.modes.find((x) => x.mode === mode && mode !== DATA.customMode);
+    if (!m) throw new Error(`effect ${mode} doesn't exist on this keyboard`);
+    const rgb = DATA.palette[color].rgb;
+    return proPackets.light(mode - DATA.pro.base, {
+      rgb: rgb ?? [255, 0, 0], rainbow: !rgb && !!(m.attr & DATA.attr.color), brightness, speed,
+      direction: m.attr & DATA.attr.direction ? direction : 0,
+    });
+  },
   // [index, rgb] for every key of the board, black unless it has a colour
   byKeyIndex: (colors) => Object.entries(DATA.pro.indexByLed)
     .map(([led, index]) => [index, colors[led] ?? [0, 0, 0]]).sort((a, b) => a[0] - b[0]),
@@ -362,14 +372,9 @@ export class Ak820Pro {
     return { battery: null, power: 4, powerName: DATA.powerStates[4], online: true, onCharger: false };
   }
 
-  setLight(mode, brightness = 5, speed = 4, direction = 0, color = DATA.rainbow) {
-    const m = this.board.modes.find((x) => x.mode === mode);
-    if (!m) return Promise.reject(new Error(`effect ${mode} doesn't exist on this keyboard`));
-    const rgb = DATA.palette[color].rgb;
-    return this._locked(() => this._session(PRO.LIGHT, proPackets.light(mode - DATA.pro.base, {
-      rgb: rgb ?? [255, 0, 0], rainbow: !rgb && !!(m.attr & DATA.attr.color), brightness, speed,
-      direction: m.attr & DATA.attr.direction ? direction : 0,
-    })));
+  async setLight(...light) {
+    const record = proPackets.effect(...light);
+    return this._locked(() => this._session(PRO.LIGHT, record));
   }
 
   setCustomColors(colors, brightness = 5) {
@@ -420,17 +425,212 @@ export class Ak820Pro {
   factoryReset() { return this._unsupported(); }
 }
 
+// -- keyboards of AJAZZ's web driver (0c45:xxxx), port of openajazz/webboard.py -----------
+// Our own implementation. The protocol was read from AJAZZ's web driver for interoperability and
+// checked against the MIT-licensed hcristosm/ak820-linux and chudoyoodo/ajazz-ak820-max-he.
+// The same reports also carry firmware updates, calibration and resets, so only the commands in
+// ALLOWED can be sent, and nothing is written before the keyboard has identified itself.
+const WEB = {
+  VENDOR_ID: 0x0c45, PAGES: [0xff68, 0xff80, 0xff60, 0xff00, 0xff01, 0xff1b], HEADER: 8,
+  GET_INFO: 0x10, SET_EFFECT: 0x23, SET_KEY_COLORS: 0x24, TRIES: 3, TIMEOUT: 500, SLOW_TIMEOUT: 2000,
+};
+const ALLOWED = new Set([WEB.GET_INFO, 0x13, WEB.SET_EFFECT, WEB.SET_KEY_COLORS]);
+const reportBytes = (reports) => Math.max(0, ...(reports ?? []).map((r) =>
+  r.items.reduce((n, i) => n + i.reportSize * i.reportCount, 0) / 8));
+
+export const webPackets = {
+  // AA cmd length offset(2) 0 last 0, then the data, in reports of `size` bytes
+  split(cmd, data, size) {
+    if (!ALLOWED.has(cmd)) throw new Error(`command ${cmd.toString(16)} isn't allowed`);
+    const step = size - WEB.HEADER, out = [];
+    for (let at = 0; at < data.length; at += step) {
+      const part = data.slice(at, at + step), p = new Uint8Array(size);
+      p.set([0xaa, cmd, part.length, at & 0xff, at >> 8, 0, at + step >= data.length ? 1 : 0, 0]);
+      p.set(part, WEB.HEADER);
+      out.push(p);
+    }
+    return out;
+  },
+  effectData(record) {
+    const d = record.slice(0, 16);
+    d[4] = 0xff;  // AJAZZ's driver always sends this
+    if (d[0] === DATA.webBoards.scrolling) d[11] = d[11] ? 2 : 3;  // up / down
+    return d;
+  },
+  // openajazz LED numbers -> the whole table; keys without a colour are off
+  colorTable(colors) {
+    const d = new Uint8Array(512);
+    for (let slot = 0; slot < 128; slot++) d[slot * 4] = slot;
+    for (const [led, slot] of Object.entries(DATA.webBoards.slotByLed)) d.set(colors[led] ?? [0, 0, 0], slot * 4 + 1);
+    for (const [iso, near] of Object.entries(DATA.webBoards.isoSlots)) d.set(d.slice(near * 4 + 1, near * 4 + 4), iso * 4 + 1);
+    return d;
+  },
+};
+
+export class WebBoard {
+  constructor(device, { log = () => {}, simulated = false, product = "AK820MAX", size = 64 } = {}) {
+    const b = DATA.webBoards.boards[product];
+    this.device = device;
+    this.board = { ...b, modes: DATA.pro.modes.filter((m) => m.mode !== DATA.customMode || b.can.includes("per-key")) };
+    this.size = size;
+    this.simulated = simulated;
+    this.log = log;
+    this.timeout = WEB.TIMEOUT;
+    this.queue = Promise.resolve();
+    this.waiter = null;
+    this.onInput = (e) => {
+      const r = new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength);
+      if (r[0] === 0x55 && r[1] === this.waiter?.cmd) this.waiter.resolve(r);
+    };
+    device?.addEventListener("inputreport", this.onInput);
+  }
+
+  static product(device) {
+    const names = device.vendorId === WEB.VENDOR_ID ? DATA.webBoards.products[device.productId] ?? [] : [];
+    // Chrome on Linux puts the manufacturer in front: "SONiX AK820MAX"
+    const words = ` ${(device.productName ?? "").trim().toLowerCase()}`;
+    return [...names].sort((a, b) => b.length - a.length).find((n) => words.endsWith(` ${n.toLowerCase()}`));
+  }
+
+  // The one interface that takes commands, as { device, product, size }. FF68 is the page seen on
+  // tested keyboards; with any other there must be no doubt which one it is.
+  static find(devices) {
+    const found = [];
+    for (const device of devices) {
+      const product = WebBoard.product(device);
+      if (!product || devices.some((d) => d.productId === device.productId && has(d, 0xff13, 0x01))) continue;
+      for (const c of device.collections) {
+        const size = reportBytes(c.outputReports);
+        if (WEB.PAGES.includes(c.usagePage) && [32, 64].includes(size) && reportBytes(c.inputReports) === size)
+          found.push({ device, product, size, page: c.usagePage });
+      }
+    }
+    const sure = found.filter((f) => f.page === 0xff68), best = sure.length ? sure : found;
+    return best.length === 1 ? best[0] : null;
+  }
+
+  get name() { return this.simulated ? "simulated keyboard" : `${this.board.name}, USB`; }
+
+  async close() {
+    this.device?.removeEventListener("inputreport", this.onInput);
+    await this.device?.close().catch(() => {});
+  }
+
+  _locked(fn) {
+    const run = this.queue.then(fn, fn);
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  // Send one report until the keyboard answers it. Unrelated reports are skipped.
+  async _exchange(packet, timeout) {
+    try {
+      for (let i = 0; i < WEB.TRIES; i++) {
+        let id;
+        const reply = new Promise((resolve) => { this.waiter = { cmd: packet[1], resolve }; });
+        await this.device.sendReport(0, packet);
+        const r = await Promise.race([reply, new Promise((res) => { id = setTimeout(() => res(null), timeout); })]);
+        clearTimeout(id);
+        if (r) return r;
+      }
+    } finally { this.waiter = null; }
+    throw new Error("the keyboard didn't answer. Close other programs or tabs that use it, then unplug it and plug it back in");
+  }
+
+  async _command(cmd, data, timeout = this.timeout) {
+    const out = [];
+    for (const p of webPackets.split(cmd, data, this.size)) {
+      let end = p.length;
+      while (end > 2 && p[end - 1] === 0) end--;
+      this.log(Array.from(p.slice(0, end), (b) => b.toString(16).padStart(2, "0")).join(" "));
+      if (!this.simulated) out.push(...(await this._exchange(p, timeout)).slice(WEB.HEADER, this.size));
+    }
+    return out.slice(0, data.length);
+  }
+
+  identify() {
+    return this._locked(async () => {
+      const info = await this._command(WEB.GET_INFO, new Uint8Array(48));
+      const hex = (v) => v.toString(16).padStart(4, "0");
+      const vid = info[4] | info[5] << 8, pid = info[6] | info[7] << 8;
+      this.log(`keyboard says it is ${hex(vid)}:${hex(pid)}, firmware ${hex(info[8] | info[9] << 8)}`);
+      if (vid !== this.device.vendorId || pid !== this.device.productId)
+        throw new Error(`the keyboard identified itself as ${hex(vid)}:${hex(pid)}, so nothing was changed`);
+      if (info[32] === 1) throw new Error("the keyboard reports damaged firmware, so nothing was changed");
+      if (info[30] === 1) this.timeout = WEB.SLOW_TIMEOUT;
+    });
+  }
+
+  async status() {
+    return { battery: null, power: 4, powerName: DATA.powerStates[4], online: true, onCharger: false };
+  }
+
+  async setLight(...light) {
+    const data = webPackets.effectData(proPackets.effect(...light));
+    return this._locked(() => this._command(WEB.SET_EFFECT, data));
+  }
+
+  async setCustomColors(colors, brightness = 5) {
+    if (!this.board.can.includes("per-key")) throw new Error(`per-key colours aren't supported on the ${this.board.name} yet`);
+    const table = webPackets.colorTable(colors);
+    return this._locked(async () => {
+      await this._command(WEB.SET_EFFECT, webPackets.effectData(
+        proPackets.light(DATA.pro.customEffect, { rgb: [255, 255, 255], brightness })));
+      await this._command(WEB.SET_KEY_COLORS, table, WEB.SLOW_TIMEOUT);
+    });
+  }
+
+  lightsOff() { return this._locked(() => this._command(WEB.SET_EFFECT, webPackets.effectData(proPackets.light(0)))); }
+
+  async _unsupported() { throw new Error(`only lighting is supported on the ${this.board.name} so far`); }
+  enterLiveMode() { return this._unsupported(); }
+  sendFrame() { return this._unsupported(); }
+  setSleep() { return this._unsupported(); }
+  setResponse() { return this._unsupported(); }
+  setFnSwitch() { return this._unsupported(); }
+  remap() { return this._unsupported(); }
+  setMacro() { return this._unsupported(); }
+  resetKeys() { return this._unsupported(); }
+  factoryReset() { return this._unsupported(); }
+}
+
+// What a bug report about an unsupported keyboard needs
+export function describeDevices(devices) {
+  const hex = (v) => v.toString(16).padStart(4, "0");
+  return devices.map((d) => `${hex(d.vendorId)}:${hex(d.productId)} "${d.productName}" ` + (d.collections.map((c) =>
+    `${hex(c.usagePage)}:${hex(c.usage)} in ${reportBytes(c.inputReports)} out ${reportBytes(c.outputReports)} `
+    + `feature ${reportBytes(c.featureReports)}`).join(", ") || "no collections"));
+}
+
 // -- connecting: picks the driver that fits the keyboard ----------------------
+const has = (device, usagePage, usage) =>
+  device.collections.some((c) => c.usagePage === usagePage && c.usage === usage);
+
 export async function openFirst(devices, opts) {
   const max = devices.find((d) => d.vendorId === VENDOR_ID && Keyboard.isControl(d));
   if (max) return Keyboard.open(max, opts);
-  const pro = devices.find(Ak820Pro.isControl);
+  const pro = devices.find(Ak820Pro.isControl), web = pro ? null : WebBoard.find(devices);
+  if (web) {
+    if (!web.device.opened) await web.device.open();
+    const kb = new WebBoard(web.device, { ...opts, product: web.product, size: web.size });
+    try { await kb.identify(); } catch (e) { await kb.close(); throw e; }
+    return kb;
+  }
   if (!pro) return null;
   if (!pro.opened) await pro.open();
   return new Ak820Pro(pro, opts);
 }
-export const requestKeyboard = async (opts) => openFirst(
-  await navigator.hid.requestDevice({ filters: [...Keyboard.filters(), ...Ak820Pro.filters()] }), opts);
+export async function requestKeyboard(opts) {
+  // The whole 0c45 vendor id: a keyboard we don't know yet can then at least describe itself.
+  const devices = await navigator.hid.requestDevice({ filters: [...Keyboard.filters(), { vendorId: WEB.VENDOR_ID }] });
+  const kb = await openFirst(devices, opts);
+  if (devices.length && !kb) {
+    opts.log("Unsupported keyboard. Please copy these lines into an issue:");
+    describeDevices(devices).forEach((l) => opts.log(l));
+    throw new Error("This keyboard isn't supported yet. Its details are under Settings, Packet log: please add them to a GitHub issue.");
+  }
+  return kb;
+}
 export const reconnectKeyboard = async (opts) =>
   (hidSupported() ? openFirst(await navigator.hid.getDevices(), opts) : null);
 
@@ -478,9 +678,9 @@ export const control = {
   async lightsOff(kb, st) { await kb.lightsOff(); st.lights_off = true; },
   async lightsOn(kb, st) {
     const l = st.light;
-    if (l.mode === DATA.customMode) await kb.setCustomColors(st.colors, l.brightness);
     // host-driven, or saved with another keyboard model
-    else if (fitMode(kb.board, l.mode) !== l.mode) await kb.setLight(kb.board.staticMode, l.brightness, l.speed, 0, DATA.rainbow);
+    if (fitMode(kb.board, l.mode) !== l.mode) await kb.setLight(kb.board.staticMode, l.brightness, l.speed, 0, DATA.rainbow);
+    else if (l.mode === DATA.customMode) await kb.setCustomColors(st.colors, l.brightness);
     else await kb.setLight(l.mode, l.brightness, l.speed, l.direction, l.color);
     st.lights_off = false;
   },
@@ -506,7 +706,7 @@ export const control = {
     }
   },
   async restoreKey(kb, st, layer, src) {
-    if (kb.board.lightingOnly) await kb.resetKeys();  // throws, before the saved remaps are touched
+    if (!kb.board.can.includes("keys")) await kb.resetKeys();  // throws, before the saved remaps are touched
     delete st.remaps[`${layer}:${src}`];
     delete st.macros[`${layer}:${src}`];
     await control.replayKeys(kb, st);

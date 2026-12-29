@@ -30,7 +30,11 @@ def render() -> str:
         "pro": {"modes": modes(keys.AK820_PRO), "base": keys.PRO_MODE_BASE,
                 "customEffect": keys.PRO_CUSTOM_EFFECT, "previewAs": keys.PRO_PREVIEW_AS,
                 "indexByLed": keys.PRO_INDEX_BY_LED},
-        "boards": {k: {"name": b.name, "staticMode": b.static_mode, "lightingOnly": b.lighting_only}
+        "webBoards": {"products": keys.WEB_PRODUCTS, "slotByLed": keys.WEB_SLOT_BY_LED,
+                      "isoSlots": keys.WEB_ISO_SLOTS, "scrolling": keys.PRO_MODES_SCROLLING,
+                      "boards": {p: {"name": b.name, "staticMode": b.static_mode, "can": sorted(b.can)}
+                                 for p, b in keys.WEB_BOARDS.items()}},
+        "boards": {k: {"name": b.name, "staticMode": b.static_mode, "can": sorted(b.can)}
                    for k, b in (("maxPlus", keys.MAX_PLUS), ("pro", keys.AK820_PRO))},
         "palette": [{"name": n, "rgb": rgb} for n, rgb in keys.PALETTE],
         "hid": keys.HID_USAGES,

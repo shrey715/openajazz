@@ -92,10 +92,56 @@ def test_ak820_pro_family_is_supported(plug, capsys):
     assert "AK820 Pro family" in run(capsys)
 
 
-def test_same_id_with_the_other_firmware_is_not_supported(plug):
-    plug_pro(plug, 0xFF67, 0xFF68)
+def pipe(page, size, usage=0x61):
+    """A vendor collection with `size`-byte input and output reports."""
+    n = size.to_bytes(2, "little").hex()
+    return bytes.fromhex(f"06{page.to_bytes(2, 'little').hex()}09{usage:02x}a1010962150026ff00"
+                         f"96{n}750881020963150026ff0096{n}75089102c0")
+
+
+def plug_web(plug, pid, name, *pipes):
+    for i, desc in enumerate((KEYBOARD, KEYBOARD, *pipes)):
+        plug((3, 0x0C45, pid), f"1-5/1-5:1.{i}", desc, name)
+
+
+def test_report_sizes():
+    # FF68 descriptor of a real 0c45:8009, from hcristosm/ak820-linux
+    real = bytes.fromhex("0668ff0961a1010962150026ff009540750881020963150026ff0096001075089102c0")
+    c = protocol.top_level_collections(KEYBOARD + real)[1]
+    assert (c.page, c.usage, c.input, c.output) == (0xFF68, 0x61, 64, 4096)
+
+
+@pytest.mark.parametrize("pid,product,name", [(0x8044, "AK820MAX", "AK820 MAX"), (0x8050, "AK980 MAX", "AK980 MAX"),
+                                              (0x8009, "AK820", "AK820 Pro")])
+def test_web_driver_keyboards(plug, capsys, pid, product, name):
+    plug_web(plug, pid, f"SONiX {product}", pipe(0xFF68, 64), pipe(0xFF67, 4104))
+    control = protocol.find_control_interface()
+    assert (control.path, control.board.name, control.report_size) == ("/dev/hidraw2", name, 64)
+    assert (control.vendor_id, control.product_id) == (0x0C45, pid)
+    assert protocol.find_other_keyboards() == []
+    assert name in run(capsys)
+
+
+def test_ff13_firmware_never_gets_the_web_driver(plug):
+    # there, FF68 is the screen's data pipe
+    plug_web(plug, 0x8009, "SONiX AK820", pipe(0xFF68, 64), vendor(0xFF13))
+    assert protocol.find_control_interface().board is keys.AK820_PRO
+
+
+@pytest.mark.parametrize("pid,name,pipes", [
+    (0x8044, "SONiX Something", [pipe(0xFF68, 64)]),                   # another product with this id
+    (0x80B9, "AK820 MAX Lightles", [pipe(0xFF68, 64)]),                # has no lights
+    (0x8044, "AK820MAX", [pipe(0xFF68, 4096)]),                        # not a command pipe
+    (0x8044, "AK820MAX", [pipe(0xFF60, 64), pipe(0xFF00, 64)])])       # can't tell which one
+def test_doubtful_web_keyboards_are_only_listed(plug, pid, name, pipes):
+    plug_web(plug, pid, name, *pipes)
     assert protocol.find_interfaces() == []
-    assert {i.product_id for i in protocol.find_other_keyboards()} == {0x8009}
+    assert {i.product_id for i in protocol.find_other_keyboards()} == {pid}
+
+
+def test_another_page_is_fine_when_it_is_the_only_one(plug):
+    plug_web(plug, 0x8044, "AK820MAX", pipe(0xFF60, 32))
+    assert protocol.find_control_interface().report_size == 32
 
 
 def test_max_plus_wins_when_both_are_plugged_in(plug):

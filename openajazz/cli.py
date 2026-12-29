@@ -458,6 +458,8 @@ UDEV_RULE = """\
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1a2c", ATTRS{idProduct}=="a036|8fff", DEVPATH=="*:1.0/*", TAG+="uaccess"
 #   AK820 Pro family: wired 0c45:8009, 0c45:800a (its config interface is number 3)
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="8009|800a", DEVPATH=="*:1.3/*", TAG+="uaccess"
+#   Keyboards of AJAZZ's web driver: AK820 MAX, AK980 MAX and others (interface 2)
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="8006|8009|800a|800d|800f|8029|8033|8039|8043|8044|8045|8046|8049|8050|8051|8052|8053|8054|8070|8099|80a0|80b0|80b1|80b2|80b4|80b7|80bc|80c1|80c2|80d5|80d6|8802|8803|880d|880e|880f|8810|8811|8812", DEVPATH=="*:1.2/*", TAG+="uaccess"
 """
 UDEV_PATH = "/etc/udev/rules.d/70-openajazz.rules"
 

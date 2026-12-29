@@ -31,7 +31,8 @@ SWATCHES = ["red", "orange", "yellow", "green", "cyan", "blue", "purple", "pink"
             "white", "off"]
 SLEEP_LABELS = ["5 min", "15 min", "30 min", "never"]
 TABS = ["tab-light", "tab-rgb", "tab-remap", "tab-macro", "tab-music", "tab-settings"]
-KEY_TABS = ("tab-remap", "tab-macro", "tab-settings")  # not on lighting-only keyboards
+TAB_NEEDS = {"tab-rgb": "per-key", "tab-remap": "keys", "tab-macro": "keys",
+             "tab-settings": "keys", "tab-music": "live"}
 UNDO_LIMIT = 50
 
 HELP = f"""\
@@ -600,8 +601,9 @@ class AK820App(App):
         mode_list.highlighted = mode_list.get_option_index(
             str(board.fit_mode(self.state["light"]["mode"])))
         tabs = self.query_one(TabbedContent)
-        for tab in KEY_TABS:
-            (tabs.hide_tab if board.lighting_only else tabs.show_tab)(tab)
+        for tab, need in TAB_NEEDS.items():
+            (tabs.show_tab if need in board.can else tabs.hide_tab)(tab)
+        self.query_one("#live-rgb", Switch).disabled = "live" not in board.can
 
     def connect(self):
         try:
@@ -634,8 +636,8 @@ class AK820App(App):
     # -- actions -----------------------------------------------------------
 
     def action_tab(self, index: int):
-        if self.board.lighting_only and TABS[index] in KEY_TABS:
-            self.notify(f"only lighting is supported on the {self.board.name} so far")
+        if TAB_NEEDS.get(TABS[index], "per-key") not in self.board.can and TABS[index] != "tab-light":
+            self.notify(f"not supported on the {self.board.name} yet")
             return
         self.query_one(TabbedContent).active = TABS[index]
 
@@ -751,6 +753,8 @@ class AK820App(App):
                 "color": self.query_one("#colorindex", Select).value}
 
     def animate_preview(self):
+        if not self.query("#mode-list"):
+            return  # the app is closing
         t = time.monotonic() - self.t0
         active = self.query_one(TabbedContent).active
         if active == "tab-light":

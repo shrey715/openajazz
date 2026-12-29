@@ -13,8 +13,9 @@ Control **AJAZZ keyboards** without the Windows app: lighting effects, per-key R
 |---|---|---|---|
 | AK820 Max Plus (tri-mode RGB, USB ID `1a2c:a036`) | yes | yes | no (the keyboard doesn't expose settings over Bluetooth) |
 | AK820 Pro family (USB ID `0c45:8009` or `0c45:800a`) | **experimental**, lighting only | no | no |
+| Keyboards of AJAZZ's web driver (USB ID `0c45:xxxx`): AK820 MAX, AK980 MAX and PRO, AK680 MAX and V2, AK870MC, SK98, ALUX75 PRO, AK029, AK039, newer AK820s | **experimental**, effects; per-key colours on the AK820s | no | no |
 
-AJAZZ sells different electronics under the same name, so go by the USB ID, not the box: some boards sold as "AK820 Max" or "Max Plus" belong to the second row. We don't own one, so that support is written from other people's tested work (see [credits](#credits)) and hasn't been tried by us on a real keyboard. It covers effects, per-key colours, live preview and music sync; remaps, macros, settings, the screen and the clock aren't supported. Boards with the same ID but the newer web-driver firmware (no `ff13` in `openajazz devices`) aren't supported either.
+AJAZZ sells different electronics under the same name, so go by the USB ID, not the box: some boards sold as "AK820 Max" or "Max Plus" belong to the second row. We don't own one, so that support is written from other people's tested work (see [credits](#credits)) and hasn't been tried by us on a real keyboard. It covers effects, per-key colours, live preview and music sync; remaps, macros, settings, the screen and the clock aren't supported. The third row is the same: other people have tested this protocol on an AK820 MAX and an AK820 Pro, but not our version of it, and the other models are only known from AJAZZ's web driver. If yours isn't recognised, press Connect in the web app or run `openajazz devices`: both show the details we need to add it.
 
 Have another AJAZZ board? Plug it in, run `openajazz devices` on Linux (it lists unsupported keyboards too), and open an issue with that board's lines and the name of the vendor driver package.
 
@@ -74,6 +75,8 @@ AK820 Pro family support is built on the protocol work, effect lists and key tab
 - [igordev96/AJAZZ-AK820-Pro-Driver](https://github.com/igordev96/AJAZZ-AK820-Pro-Driver), a full browser driver for the AK820 Pro, with remaps and the screen
 - [deddroid/ak820-rs](https://github.com/deddroid/ak820-rs), a Linux and Windows app and CLI
 - [hcristosm/ak820-linux](https://github.com/hcristosm/ak820-linux), a Linux app and CLI
+
+Lighting for AJAZZ's web-driver keyboards is our own implementation. The protocol was read from AJAZZ's web driver for interoperability and checked against hcristosm's project and [chudoyoodo/ajazz-ak820-max-he](https://github.com/chudoyoodo/ajazz-ak820-max-he) (MIT), a full app for the magnetic AK820 MAX with rapid trigger and remaps. No AJAZZ code or artwork is included.
 
 If you have an AK820 Pro, try them too: they do more on that keyboard than openajazz does. Their licence notices are in [THIRD_PARTY_NOTICES.txt](https://github.com/shrey715/openajazz/blob/main/THIRD_PARTY_NOTICES.txt).
 

@@ -219,7 +219,7 @@ def test_notices_ship_with_the_web_app():
     root = Path(__file__).parent.parent
     notices = (root / "THIRD_PARTY_NOTICES.txt").read_text()
     assert notices == (root / "web/licenses.txt").read_text()
-    for name in ("igordev96", "deddroid", "hcristosm", "prasoon"):
+    for name in ("igordev96", "deddroid", "hcristosm", "prasoon", "chudoyoodo"):
         assert f"Copyright (c) 2026 {name}\n" in notices
 
 
